@@ -118,17 +118,26 @@
           <h2 id="heatmap-heading">365-Day Contribution Graph</h2>
           <span class="muted" id="total-contribs">0 contributions</span>
         </div>
-        <div class="heatmap-scroll" tabindex="0" aria-label="Scrollable 365-day GitHub contribution heatmap">
+        <div
+          id="heatmap-scroll"
+          class="heatmap-scroll"
+          role="region"
+          tabindex="0"
+          aria-label="Scrollable 365-day GitHub contribution heatmap"
+        >
           <div id="heatmap-grid" class="heatmap-grid" role="grid"></div>
         </div>
-        <div class="heatmap-legend" aria-hidden="true">
-          <span>Less</span>
-          <span class="cell level-0"></span>
-          <span class="cell level-1"></span>
-          <span class="cell level-2"></span>
-          <span class="cell level-3"></span>
-          <span class="cell level-4"></span>
-          <span>More</span>
+        <div class="heatmap-footer">
+          <span class="heatmap-hint">Swipe horizontally for earlier months</span>
+          <div class="heatmap-legend" aria-hidden="true">
+            <span>Less</span>
+            <span class="cell level-0"></span>
+            <span class="cell level-1"></span>
+            <span class="cell level-2"></span>
+            <span class="cell level-3"></span>
+            <span class="cell level-4"></span>
+            <span>More</span>
+          </div>
         </div>
       </section>
 

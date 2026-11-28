@@ -401,7 +401,7 @@ function renderDashboard(data, cfg) {
   elements.queueHealthBadge.textContent =
     data.prs.length >= 5 ? `Healthy (${data.prs.length})` : data.prs.length > 0 ? `Low (${data.prs.length})` : 'Queue Empty';
 
-  // Render 365-day heatmap
+  // Render 365-day heatmap and scroll to the newest week (today) on narrow screens
   elements.heatmapGrid.replaceChildren();
   const frag = document.createDocumentFragment();
   for (const d of data.days.slice(-365)) {
@@ -412,6 +412,12 @@ function renderDashboard(data, cfg) {
     frag.append(cell);
   }
   elements.heatmapGrid.append(frag);
+  const scroller = document.getElementById('heatmap-scroll');
+  if (scroller) {
+    requestAnimationFrame(() => {
+      scroller.scrollLeft = scroller.scrollWidth;
+    });
+  }
 
   // Render queued PRs
   elements.prList.replaceChildren();
