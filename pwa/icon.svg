@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
+  <rect width="192" height="192" rx="40" fill="#0d1117"/>
+  <g transform="translate(26, 26)">
+    <rect x="0" y="0" width="28" height="28" rx="6" fill="#163322"/>
+    <rect x="37" y="0" width="28" height="28" rx="6" fill="#1b5e34"/>
+    <rect x="74" y="0" width="28" height="28" rx="6" fill="#229447"/>
+    <rect x="111" y="0" width="28" height="28" rx="6" fill="#39d353"/>
+
+    <rect x="0" y="37" width="28" height="28" rx="6" fill="#1b5e34"/>
+    <rect x="37" y="37" width="28" height="28" rx="6" fill="#229447"/>
+    <rect x="74" y="37" width="28" height="28" rx="6" fill="#39d353"/>
+    <rect x="111" y="37" width="28" height="28" rx="6" fill="#229447"/>
+
+    <rect x="0" y="74" width="28" height="28" rx="6" fill="#229447"/>
+    <rect x="37" y="74" width="28" height="28" rx="6" fill="#39d353"/>
+    <rect x="74" y="74" width="28" height="28" rx="6" fill="#229447"/>
+    <rect x="111" y="74" width="28" height="28" rx="6" fill="#39d353"/>
+  </g>
+  <text x="96" y="166" text-anchor="middle" fill="#e6edf3" font-family="system-ui, -apple-system, sans-serif" font-size="28" font-weight="800" letter-spacing="1">365</text>
+</svg>

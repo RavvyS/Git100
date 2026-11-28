@@ -1,0 +1,17 @@
+{
+  "name": "Git100 — 365-Day Hybrid Streak",
+  "short_name": "Git100",
+  "description": "365-day hybrid GitHub streak tracker, PR queue monitor, and 1-tap mobile workflow trigger.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#16a34a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

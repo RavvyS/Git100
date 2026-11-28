@@ -1,0 +1,29 @@
+{
+  "name": "git100",
+  "version": "1.0.0",
+  "description": "365-day hybrid GitHub streak engine: smart activity detection, CI-gated milestone PR queue, AI fallback task runner, macOS wake companion, and installable mobile PWA.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "git100": "./bin/git100.mjs"
+  },
+  "scripts": {
+    "status": "node ./bin/git100.mjs status",
+    "remind": "node ./bin/git100.mjs run --mode=remind",
+    "fallback": "node ./bin/git100.mjs run --mode=fallback",
+    "dry-run": "node ./bin/git100.mjs run --mode=fallback --dry-run",
+    "pwa": "node ./bin/git100.mjs serve-pwa",
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "github",
+    "streak",
+    "automation",
+    "github-actions",
+    "pwa",
+    "365-days"
+  ],
+  "license": "MIT"
+}

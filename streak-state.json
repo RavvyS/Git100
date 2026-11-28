@@ -1,0 +1,9 @@
+{
+  "targetDays": 365,
+  "startedAt": null,
+  "lastRunAt": null,
+  "lastAction": null,
+  "lastShippedDate": null,
+  "totalAutomatedShips": 0,
+  "history": []
+}

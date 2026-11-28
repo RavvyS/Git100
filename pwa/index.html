@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        document.querySelector('meta[name="color-scheme"]').content =
+          localStorage.getItem('color-scheme') ?? 'light dark';
+      } catch {}
+    </script>
+    <meta name="theme-color" content="#16a34a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Git100 — 365-Day Hybrid Streak</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icon.svg" alt="" width="34" height="34" class="brand-icon" />
+        <div>
+          <span class="brand-name">Git100</span>
+          <span class="brand-sub" id="repo-subtitle">365-Day Hybrid Engine</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="btn-refresh" class="btn btn-ghost" aria-label="Refresh streak data">
+          Refresh
+        </button>
+        <button type="button" id="btn-open-settings" class="btn btn-secondary">
+          Connect
+        </button>
+      </div>
+    </header>
+
+    <main class="container">
+      <div id="demo-banner" class="banner" hidden>
+        <div>
+          <strong>Preview Mode</strong> — Connect your GitHub account &amp; project repo to view live 365-day contributions and trigger workflows from mobile.
+        </div>
+        <button type="button" id="btn-banner-connect" class="btn btn-primary btn-sm">Connect GitHub</button>
+      </div>
+
+      <section class="hero-card" aria-labelledby="streak-heading">
+        <div class="hero-header">
+          <div>
+            <p class="eyebrow" id="today-date-label">Today</p>
+            <h1 id="streak-heading" class="hero-stat">
+              <span id="current-streak">0</span>
+              <span class="hero-total">/ <span id="target-days">365</span> days</span>
+            </h1>
+          </div>
+          <span id="today-badge" class="status-pill status-pending">Pending</span>
+        </div>
+
+        <div class="progress-block">
+          <div class="progress-meta">
+            <label for="streak-progress">365-Day Goal Progress</label>
+            <span id="progress-percent">0%</span>
+          </div>
+          <progress id="streak-progress" max="365" value="0">0%</progress>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <span class="kpi-label">Today</span>
+            <strong id="kpi-today" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Longest</span>
+            <strong id="kpi-longest" class="kpi-value">0d</strong>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Queued PRs</span>
+            <strong id="kpi-queue" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Active Days</span>
+            <strong id="kpi-active" class="kpi-value">0</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="actions-heading">
+        <div class="card-head">
+          <h2 id="actions-heading">1-Tap Mobile Actions</h2>
+          <span class="chip" id="utc-alignment-chip">UTC+05:30</span>
+        </div>
+        <p class="muted">
+          Smart Fallback skips automatically if you already pushed real code today. Use these controls to trigger or test the cloud hybrid workflow anytime.
+        </p>
+
+        <div class="action-grid">
+          <button type="button" id="btn-ship-now" class="btn btn-primary btn-lg">
+            Trigger Hybrid Fallback
+          </button>
+          <button type="button" id="btn-dry-run" class="btn btn-secondary">
+            Simulate (Dry Run)
+          </button>
+          <button type="button" id="btn-send-reminder" class="btn btn-secondary">
+            Send Reminder
+          </button>
+        </div>
+
+        <label class="checkbox-row" for="force-dispatch">
+          <input type="checkbox" id="force-dispatch" class="brand-checkbox" />
+          <span>Force ship next milestone PR even if I already contributed today</span>
+        </label>
+
+        <div id="action-feedback" class="feedback" role="status" aria-live="polite" hidden></div>
+      </section>
+
+      <section class="card" aria-labelledby="heatmap-heading">
+        <div class="card-head">
+          <h2 id="heatmap-heading">365-Day Contribution Graph</h2>
+          <span class="muted" id="total-contribs">0 contributions</span>
+        </div>
+        <div class="heatmap-scroll" tabindex="0" aria-label="Scrollable 365-day GitHub contribution heatmap">
+          <div id="heatmap-grid" class="heatmap-grid" role="grid"></div>
+        </div>
+        <div class="heatmap-legend" aria-hidden="true">
+          <span>Less</span>
+          <span class="cell level-0"></span>
+          <span class="cell level-1"></span>
+          <span class="cell level-2"></span>
+          <span class="cell level-3"></span>
+          <span class="cell level-4"></span>
+          <span>More</span>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="queue-heading">
+        <div class="card-head">
+          <h2 id="queue-heading">Hybrid Queue &amp; Real-Code Pipeline</h2>
+          <span id="queue-health-badge" class="chip">Ready</span>
+        </div>
+        <ol class="tier-list">
+          <li><strong>Tier 0 — Activity Check:</strong> Skips if any GitHub contribution already exists today.</li>
+          <li><strong>Tier 1 — Milestone PR Queue:</strong> Squash-merges lowest-day CI-green PR labeled <code id="label-display">git100-ready</code>.</li>
+          <li><strong>Tier 2 — AI Task Runner:</strong> Runs next scoped backlog task behind build &amp; test CI checks.</li>
+        </ol>
+        <ul id="pr-list" class="pr-list"></ul>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>Multi-user PWA — tokens stay strictly in your browser's local storage and talk directly to GitHub.</p>
+    </footer>
+
+    <!-- Native modal dialog: no redundant role="dialog" or aria-modal -->
+    <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title">
+      <div class="dialog-header">
+        <h1 id="settings-title">Connect GitHub &amp; Settings</h1>
+        <button type="button" id="btn-close-settings" class="btn btn-ghost btn-sm" aria-label="Close settings">
+          Close
+        </button>
+      </div>
+
+      <form id="settings-form" novalidate>
+        <div class="field">
+          <label for="cfg-username">GitHub Username</label>
+          <span id="hint-username" class="hint">Your GitHub handle (e.g. RavvyS)</span>
+          <input
+            id="cfg-username"
+            name="username"
+            type="text"
+            required
+            pattern="[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?"
+            autocomplete="username"
+            autofocus
+            aria-describedby="hint-username"
+            data-error="err-username"
+          />
+          <div id="err-username" class="error-msg">
+            <span role="img" aria-label="Error">!</span> Enter a valid GitHub username (letters, numbers, hyphens).
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="cfg-owner">Target Repo Owner</label>
+            <span id="hint-owner" class="hint">User or org owning the project</span>
+            <input
+              id="cfg-owner"
+              name="owner"
+              type="text"
+              required
+              pattern="[A-Za-z0-9-]+"
+              aria-describedby="hint-owner"
+              data-error="err-owner"
+            />
+            <div id="err-owner" class="error-msg">
+              <span role="img" aria-label="Error">!</span> Enter the GitHub owner of your target repo.
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="cfg-repo">Target Project Repo</label>
+            <span id="hint-repo" class="hint">Real project repository name</span>
+            <input
+              id="cfg-repo"
+              name="repo"
+              type="text"
+              required
+              pattern="[A-Za-z0-9._-]+"
+              aria-describedby="hint-repo"
+              data-error="err-repo"
+            />
+            <div id="err-repo" class="error-msg">
+              <span role="img" aria-label="Error">!</span> Enter a valid repository name (letters, numbers, dots, hyphens).
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="cfg-engine-repo">Workflow Engine Repo (Optional)</label>
+          <span id="hint-engine" class="hint">Format: owner/repo if workflows live in a separate Git100 repo</span>
+          <input
+            id="cfg-engine-repo"
+            name="engineRepo"
+            type="text"
+            pattern="([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)?"
+            placeholder="Leave blank if workflows are inside target repo"
+            aria-describedby="hint-engine"
+            data-error="err-engine"
+          />
+          <div id="err-engine" class="error-msg">
+            <span role="img" aria-label="Error">!</span> Use owner/repo format or leave blank.
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="cfg-token">GitHub Personal Access Token (Fine-Grained PAT)</label>
+          <span id="hint-token" class="hint">Needs Actions (write), Pull Requests (read), Contents (read). Stored only on this device.</span>
+          <input
+            id="cfg-token"
+            name="token"
+            type="password"
+            required
+            minlength="20"
+            autocomplete="off"
+            aria-describedby="hint-token"
+            data-error="err-token"
+          />
+          <div id="err-token" class="error-msg">
+            <span role="img" aria-label="Error">!</span> Paste a valid GitHub token (at least 20 characters).
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="cfg-label">Queue PR Label</label>
+            <span id="hint-label" class="hint">Default: git100-ready</span>
+            <input id="cfg-label" name="label" type="text" value="git100-ready" required aria-describedby="hint-label" data-error="err-label" />
+            <div id="err-label" class="error-msg">
+              <span role="img" aria-label="Error">!</span> Label cannot be empty.
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="cfg-timezone">Timezone</label>
+            <span id="hint-tz" class="hint">IANA timezone (e.g. Asia/Colombo)</span>
+            <input id="cfg-timezone" name="timezone" type="text" value="Asia/Colombo" required aria-describedby="hint-tz" data-error="err-tz" />
+            <div id="err-tz" class="error-msg">
+              <span role="img" aria-label="Error">!</span> Enter a valid IANA timezone name.
+            </div>
+          </div>
+        </div>
+
+        <fieldset class="theme-fieldset">
+          <legend>Appearance</legend>
+          <div class="radio-group">
+            <label class="radio-pill">
+              <input type="radio" name="theme" value="system" checked />
+              <span id="theme-system-label">System</span>
+            </label>
+            <label class="radio-pill">
+              <input type="radio" name="theme" value="light" />
+              <span>Light</span>
+            </label>
+            <label class="radio-pill">
+              <input type="radio" name="theme" value="dark" />
+              <span>Dark</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="dialog-actions">
+          <button type="button" id="btn-clear-config" class="btn btn-ghost">Reset to Demo</button>
+          <div class="dialog-actions-right">
+            <button type="button" id="btn-cancel-settings" class="btn btn-secondary">Cancel</button>
+            <button type="submit" class="btn btn-primary">Save &amp; Connect</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

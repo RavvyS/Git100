@@ -1,0 +1,104 @@
+name: Git100 365-Day Hybrid Fallback
+
+on:
+  schedule:
+    # Primary check: 22:17 Asia/Colombo (UTC+05:30) = 16:47 UTC (same calendar day in BOTH UTC & UTC+05:30)
+    - cron: '47 16 * * *'
+    # Backup check:  23:02 Asia/Colombo (UTC+05:30) = 17:32 UTC (idempotent guard against cron delays/drops)
+    - cron: '32 17 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Execution mode (fallback, remind, or status)'
+        required: false
+        default: 'fallback'
+        type: choice
+        options:
+          - fallback
+          - remind
+          - status
+      dry_run:
+        description: 'Simulate without merging or pushing'
+        required: false
+        default: 'false'
+        type: boolean
+      force:
+        description: 'Ship even if a GitHub contribution already exists today'
+        required: false
+        default: 'false'
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: git100-daily-hybrid
+  cancel-in-progress: false
+
+jobs:
+  hybrid-streak:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Git100 engine
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.STREAK_PAT || secrets.GITHUB_TOKEN }}
+          path: engine
+
+      - name: Checkout separate target project (if configured)
+        if: ${{ vars.GIT100_TARGET_REPO != '' && format('{0}/{1}', vars.GIT100_TARGET_OWNER, vars.GIT100_TARGET_REPO) != github.repository }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.GIT100_TARGET_OWNER }}/${{ vars.GIT100_TARGET_REPO }}
+          ref: ${{ vars.GIT100_TARGET_BRANCH || 'main' }}
+          token: ${{ secrets.STREAK_PAT }}
+          path: target-project
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install target project dependencies (if AI runner enabled)
+        if: ${{ vars.GIT100_AI_ENABLED == 'true' && hashFiles('target-project/package.json') != '' }}
+        working-directory: target-project
+        run: npm ci || npm install
+
+      - name: Execute 365-day hybrid streak engine
+        working-directory: engine
+        env:
+          STREAK_PAT: ${{ secrets.STREAK_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STREAK_AUTHOR_NAME: ${{ vars.STREAK_AUTHOR_NAME }}
+          STREAK_AUTHOR_EMAIL: ${{ secrets.STREAK_AUTHOR_EMAIL }}
+          GIT100_USERNAME: ${{ vars.GIT100_USERNAME }}
+          GIT100_TARGET_OWNER: ${{ vars.GIT100_TARGET_OWNER }}
+          GIT100_TARGET_REPO: ${{ vars.GIT100_TARGET_REPO }}
+          GIT100_TARGET_BRANCH: ${{ vars.GIT100_TARGET_BRANCH }}
+          GIT100_TIMEZONE: ${{ vars.GIT100_TIMEZONE }}
+          GIT100_PR_LABEL: ${{ vars.GIT100_PR_LABEL }}
+          GIT100_AI_ENABLED: ${{ vars.GIT100_AI_ENABLED }}
+          GIT100_AI_PROVIDER: ${{ vars.GIT100_AI_PROVIDER }}
+          GIT100_AI_MODEL: ${{ vars.GIT100_AI_MODEL }}
+          GIT100_TEST_COMMAND: ${{ vars.GIT100_TEST_COMMAND }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_URL: ${{ vars.NTFY_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+        run: |
+          MODE="${{ inputs.mode || 'fallback' }}"
+          ARGS="--mode=$MODE"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          if [ "${{ inputs.force }}" = "true" ]; then
+            ARGS="$ARGS --force"
+          fi
+          if [ -d "../target-project" ]; then
+            ARGS="$ARGS --workspace=../target-project"
+          fi
+          node ./bin/git100.mjs run $ARGS

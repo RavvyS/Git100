@@ -1,0 +1,49 @@
+name: Git100 Daily Reminder
+
+on:
+  schedule:
+    # 20:17 Asia/Colombo (UTC+05:30) -> 14:47 UTC (off-peak minute to minimize GitHub cron delay)
+    - cron: '47 14 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Send reminder even if already committed today'
+        required: false
+        default: 'false'
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Git100 engine
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run smart daily reminder check
+        env:
+          STREAK_PAT: ${{ secrets.STREAK_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GIT100_USERNAME: ${{ vars.GIT100_USERNAME }}
+          GIT100_TARGET_OWNER: ${{ vars.GIT100_TARGET_OWNER }}
+          GIT100_TARGET_REPO: ${{ vars.GIT100_TARGET_REPO }}
+          GIT100_TARGET_BRANCH: ${{ vars.GIT100_TARGET_BRANCH }}
+          GIT100_TIMEZONE: ${{ vars.GIT100_TIMEZONE }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_URL: ${{ vars.NTFY_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+        run: |
+          FORCE_FLAG=""
+          if [ "${{ inputs.force }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          node ./bin/git100.mjs run --mode=remind $FORCE_FLAG

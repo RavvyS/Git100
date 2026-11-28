@@ -1,0 +1,32 @@
+{
+  "project": "Attach your real output project with `git100 init-target <path>`",
+  "version": 1,
+  "tasks": [
+    {
+      "day": 1,
+      "id": "task-001",
+      "title": "Add input validation unit tests for core utilities",
+      "description": "Write focused unit tests covering boundary and malformed inputs for existing utility functions without altering public API behavior.",
+      "files": [],
+      "acceptanceCriteria": [
+        "All existing and new unit tests pass under the configured testCommand",
+        "No unrelated files are modified"
+      ],
+      "status": "pending"
+    },
+    {
+      "day": 2,
+      "id": "task-002",
+      "title": "Document environment variables and local setup",
+      "description": "Audit configuration keys and ensure README setup instructions match current project scripts and required environment variables.",
+      "files": [
+        "README.md"
+      ],
+      "acceptanceCriteria": [
+        "Documentation accurately reflects runnable commands",
+        "All tests continue to pass"
+      ],
+      "status": "pending"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "username": "RavvyS",
+  "targetRepo": {
+    "owner": "RavvyS",
+    "repo": "devtoolkit",
+    "defaultBranch": "main"
+  },
+  "targetDays": 365,
+  "timezone": "Asia/Colombo",
+  "schedule": {
+    "reminderLocalTime": "20:17",
+    "fallbackLocalTime": "22:17",
+    "backupLocalTime": "23:02"
+  },
+  "author": {
+    "name": "RavvyS",
+    "email": "it23182950@my.sliit.lk"
+  },
+  "prQueue": {
+    "enabled": true,
+    "label": "git100-ready",
+    "requireCiGreen": true,
+    "requireAtLeastOneCheck": false,
+    "lowWaterMark": 5,
+    "mergeMethod": "squash"
+  },
+  "aiRunner": {
+    "enabled": false,
+    "provider": "gemini",
+    "model": "gemini-2.5-flash",
+    "backlogPath": "roadmap/backlog.json",
+    "testCommand": "npm test",
+    "maxFilesPerTask": 4
+  },
+  "reminders": {
+    "ntfyUrl": "https://ntfy.sh",
+    "ntfyTopic": "",
+    "telegramChatId": "",
+    "webhookUrl": "",
+    "macosDesktop": true
+  }
+}
