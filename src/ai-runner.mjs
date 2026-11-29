@@ -99,9 +99,11 @@ async function callAiJson({ provider, model, apiKey, baseUrl, prompt, fetchImpl,
       let lastErr;
       for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        console.error(`[git100-ai] Calling ${targetModel} (attempt ${attempt + 1}/${maxRetries + 1})...`);
         const res = await fetchImpl(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(90000),
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
             generationConfig: {
@@ -112,6 +114,7 @@ async function callAiJson({ provider, model, apiKey, baseUrl, prompt, fetchImpl,
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
+          console.error(`[git100-ai] Received valid response from ${targetModel}.`);
           const parts = data?.candidates?.[0]?.content?.parts || [];
           const answerPart = parts.find((p) => !p.thought && typeof p.text === 'string') || parts.at(-1);
           return answerPart?.text || '';
@@ -120,6 +123,7 @@ async function callAiJson({ provider, model, apiKey, baseUrl, prompt, fetchImpl,
         const err = new Error(`Gemini API ${res.status} (${targetModel}): ${data?.error?.message || res.statusText}`);
         err.status = res.status;
         lastErr = err;
+        console.error(`[git100-ai] ${err.message}`);
 
         // Retry transient capacity/rate-limit spikes with exponential backoff
         if ((res.status === 429 || res.status === 503 || res.status === 500) && attempt < maxRetries) {

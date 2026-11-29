@@ -44,6 +44,7 @@ concurrency:
 jobs:
   hybrid-streak:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - name: Checkout Git100 engine
         uses: actions/checkout@v4
