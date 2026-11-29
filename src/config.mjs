@@ -30,7 +30,7 @@ export const DEFAULT_CONFIG = {
   aiRunner: {
     enabled: false,
     provider: 'gemini',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.8-flash',
     backlogPath: 'roadmap/backlog.json',
     testCommand: 'npm test',
     maxFilesPerTask: 4,

@@ -197,12 +197,22 @@ export async function runHybridEngine({
 
   // Priority 2: Autonomous AI Task Runner (only if queue had no CI-green PR)
   if (config.aiRunner.enabled && aiRunner) {
-    const aiResult = await aiRunner.runNextTask({
-      config,
-      workspaceDir,
-      dryRun,
-      todayKey,
-    });
+    let aiResult;
+    try {
+      aiResult = await aiRunner.runNextTask({
+        config,
+        workspaceDir,
+        dryRun,
+        todayKey,
+      });
+    } catch (err) {
+      aiResult = {
+        ok: false,
+        reason: 'ai_api_error',
+        task: backlogInfo.nextTask,
+        message: err.message,
+      };
+    }
 
     if (aiResult.ok) {
       await persistRun('shipped_ai_task', {

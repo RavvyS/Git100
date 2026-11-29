@@ -27,7 +27,7 @@
   "aiRunner": {
     "enabled": true,
     "provider": "gemini",
-    "model": "gemini-2.5-flash",
+    "model": "gemini-3.8-flash",
     "backlogPath": "roadmap/backlog.json",
     "roadmapPath": "roadmap/365-day-roadmap.json",
     "testCommand": "npm test",
