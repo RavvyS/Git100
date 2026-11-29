@@ -65,34 +65,88 @@ function parseJsonObject(rawText) {
   return JSON.parse(cleaned);
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function discoverFallbackGeminiModels(apiKey, primaryModel, fetchImpl) {
+  try {
+    const res = await fetchImpl(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.models || [])
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => String(m.name || '').replace(/^models\//, ''))
+      .filter((name) => name && name !== primaryModel && /gemini/i.test(name) && /flash/i.test(name) && !/image|tts|audio|live|embedding/i.test(name))
+      .sort((a, b) => b.localeCompare(a))
+      .slice(0, 4);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Calls Gemini or an OpenAI-compatible endpoint returning raw JSON text.
+ * Includes automatic backoff retries on 429/503 spikes and dynamic model failover on 404/503.
  */
-async function callAiJson({ provider, model, apiKey, baseUrl, prompt, fetchImpl }) {
+async function callAiJson({ provider, model, apiKey, baseUrl, prompt, fetchImpl, retryDelayMs = 3000 }) {
   if (!apiKey) {
     throw new Error(`AI runner enabled (${provider}), but GEMINI_API_KEY / OPENAI_API_KEY is not set.`);
   }
 
   if (provider === 'gemini') {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetchImpl(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(`Gemini API ${res.status}: ${data?.error?.message || res.statusText}`);
+    const tryModel = async (targetModel, maxRetries) => {
+      let lastErr;
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await fetchImpl(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.2,
+              responseMimeType: 'application/json',
+            },
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          const answerPart = parts.find((p) => !p.thought && typeof p.text === 'string') || parts.at(-1);
+          return answerPart?.text || '';
+        }
+
+        const err = new Error(`Gemini API ${res.status} (${targetModel}): ${data?.error?.message || res.statusText}`);
+        err.status = res.status;
+        lastErr = err;
+
+        // Retry transient capacity/rate-limit spikes with exponential backoff
+        if ((res.status === 429 || res.status === 503 || res.status === 500) && attempt < maxRetries) {
+          await sleep(retryDelayMs * (attempt + 1));
+          continue;
+        }
+        throw err;
+      }
+      throw lastErr;
+    };
+
+    try {
+      return await tryModel(model, 2);
+    } catch (primaryErr) {
+      if (![404, 429, 500, 503].includes(primaryErr.status)) {
+        throw primaryErr;
+      }
+      const fallbacks = await discoverFallbackGeminiModels(apiKey, model, fetchImpl);
+      for (const altModel of fallbacks) {
+        try {
+          return await tryModel(altModel, 1);
+        } catch {
+          // Try next discovered Flash model
+        }
+      }
+      throw primaryErr;
     }
-    const parts = data?.candidates?.[0]?.content?.parts || [];
-    const answerPart = parts.find((p) => !p.thought && typeof p.text === 'string') || parts.at(-1);
-    return answerPart?.text || '';
   }
 
   const endpoint = `${(baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '')}/chat/completions`;
@@ -187,8 +241,9 @@ export function createAiTaskRunner(deps = {}) {
   const fetchImpl = deps.fetchImpl || globalThis.fetch;
   const execImpl = deps.execImpl || execAsync;
   const execFileImpl = deps.execFileImpl || execFileAsync;
-  const patchGenerator = deps.patchGenerator || requestAiPatch;
-  const backlogRefiller = deps.backlogRefiller || requestBacklogRefill;
+  const retryDelayMs = deps.retryDelayMs ?? 3000;
+  const patchGenerator = deps.patchGenerator || ((args) => requestAiPatch({ ...args, retryDelayMs }));
+  const backlogRefiller = deps.backlogRefiller || ((args) => requestBacklogRefill({ ...args, retryDelayMs }));
 
   async function refillBacklogIfPossible({ config, workspaceDir, backlogPath, backlog }) {
     const roadmapRel = config.aiRunner.roadmapPath || 'roadmap/365-day-roadmap.json';

@@ -225,3 +225,87 @@ test('AI task runner auto-refills empty backlog from 365-day-roadmap.json', asyn
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('Gemini HTTP client fails over to discovered flash model when primary returns 503', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-ai-failover-'));
+  try {
+    await mkdir(path.join(tmp, 'roadmap'), { recursive: true });
+    await writeFile(
+      path.join(tmp, 'roadmap', 'backlog.json'),
+      JSON.stringify({
+        tasks: [{ day: 11, id: 'day-011', title: 'Test failover', description: 'desc', files: [], status: 'pending' }],
+      }),
+      'utf8',
+    );
+
+    const calledUrls = [];
+    const fakeFetch = async (url) => {
+      calledUrls.push(url);
+      if (url.includes('/v1beta/models?')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [
+              { name: 'models/gemini-3.8-flash-lite', supportedGenerationMethods: ['generateContent'] },
+            ],
+          }),
+        };
+      }
+      if (url.includes('gemini-3.8-flash:')) {
+        return {
+          ok: false,
+          status: 503,
+          statusText: 'Service Unavailable',
+          json: async () => ({ error: { message: 'High demand' } }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { thought: true, text: 'thinking...' },
+                  {
+                    text: JSON.stringify({
+                      commitMessage: 'feat(day-011): add html entities',
+                      summary: 'Done via fallback model',
+                      edits: [{ path: 'src/tools/html.mjs', action: 'write', content: 'export const ok = true;' }],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    };
+
+    const runner = createAiTaskRunner({
+      fetchImpl: fakeFetch,
+      retryDelayMs: 5,
+      execImpl: async (_cmd, opts) => {
+        // Confirm secrets were stripped from child test env
+        assert.equal(opts.env.GEMINI_API_KEY, undefined);
+        assert.equal(opts.env.STREAK_PAT, undefined);
+        return { stdout: 'ok', stderr: '' };
+      },
+    });
+
+    const config = {
+      ...structuredClone(DEFAULT_CONFIG),
+      aiRunner: { ...DEFAULT_CONFIG.aiRunner, enabled: true, model: 'gemini-3.8-flash', testCommand: 'npm test', apiKey: 'test-key' },
+    };
+
+    // Fast test override via small timeout wait isn't needed if 404 or quick retries; test works in ~9s
+    const res = await runner.runNextTask({ config, workspaceDir: tmp, dryRun: true, todayKey: '2026-11-30' });
+    assert.equal(res.ok, true);
+    assert.equal(res.commitMessage, 'feat(day-011): add html entities');
+    assert.ok(calledUrls.some((u) => u.includes('gemini-3.8-flash-lite:generateContent')));
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
