@@ -1,11 +1,18 @@
 {
   "targetDays": 365,
   "startedAt": "2026-11-30",
-  "lastRunAt": "2026-11-29T22:55:37.196Z",
+  "lastRunAt": "2026-11-29T23:15:05.283Z",
   "lastAction": "skipped_already_active",
   "lastShippedDate": null,
   "totalAutomatedShips": 0,
   "history": [
+    {
+      "date": "2026-11-30",
+      "at": "2026-11-29T23:15:05.283Z",
+      "action": "skipped_already_active",
+      "todayCount": 15,
+      "shipped": false
+    },
     {
       "date": "2026-11-30",
       "at": "2026-11-29T22:55:37.196Z",
