@@ -80,7 +80,13 @@ function formatStatusReport(result, config) {
     `Longest Streak  : ${stats.longestStreak} days | Active in window: ${stats.activeDaysInWindow} days`,
     `PR Queue (${config.prQueue.label}) : ${result.queueDepth} open PR(s)${result.nextQueuedPr ? ` — Next: #${result.nextQueuedPr.number} "${result.nextQueuedPr.title}"` : ''}`,
     `AI Task Backlog : ${result.pendingAiTasks} pending task(s) [AI Runner: ${config.aiRunner.enabled ? 'ENABLED' : 'disabled'}]${result.nextAiTask ? ` — Next: ${result.nextAiTask.id} "${result.nextAiTask.title}"` : ''}`,
-    `Action Result   : ${result.action}${result.message ? ` — ${result.message}` : ''}`,
+    `Action Result   : ${result.action}${result.reason ? ` (${result.reason})` : ''}${result.message ? ` — ${result.message}` : ''}`,
+    ...(result.aiResult?.commitMessage
+      ? [`AI Commit       : ${result.aiResult.commitMessage} | Files: ${(result.aiResult.editedFiles || []).join(', ')} (attempts: ${result.aiResult.attempts || 1})`]
+      : []),
+    ...(result.aiResult && !result.aiResult.ok
+      ? [`AI Detail       : ${result.aiResult.message}${result.aiResult.output ? `\n${result.aiResult.output}` : ''}`]
+      : []),
   ];
   return lines.join('\n');
 }

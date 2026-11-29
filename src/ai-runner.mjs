@@ -90,7 +90,9 @@ async function callAiJson({ provider, model, apiKey, baseUrl, prompt, fetchImpl 
     if (!res.ok) {
       throw new Error(`Gemini API ${res.status}: ${data?.error?.message || res.statusText}`);
     }
-    return data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const answerPart = parts.find((p) => !p.thought && typeof p.text === 'string') || parts.at(-1);
+    return answerPart?.text || '';
   }
 
   const endpoint = `${(baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '')}/chat/completions`;
