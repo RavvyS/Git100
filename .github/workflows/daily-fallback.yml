@@ -27,6 +27,11 @@ on:
         required: false
         default: 'false'
         type: boolean
+      skip_pr_queue:
+        description: 'Skip Tier-1 PR queue to test Tier-2 AI runner directly'
+        required: false
+        default: 'false'
+        type: boolean
 
 permissions:
   contents: write
@@ -78,6 +83,7 @@ jobs:
           GIT100_TARGET_BRANCH: ${{ vars.GIT100_TARGET_BRANCH }}
           GIT100_TIMEZONE: ${{ vars.GIT100_TIMEZONE }}
           GIT100_PR_LABEL: ${{ vars.GIT100_PR_LABEL }}
+          GIT100_PR_QUEUE_ENABLED: ${{ inputs.skip_pr_queue == true && 'false' || 'true' }}
           GIT100_AI_ENABLED: ${{ vars.GIT100_AI_ENABLED }}
           GIT100_AI_PROVIDER: ${{ vars.GIT100_AI_PROVIDER }}
           GIT100_AI_MODEL: ${{ vars.GIT100_AI_MODEL }}

@@ -259,15 +259,18 @@ export function createAiTaskRunner(deps = {}) {
       return { ok: false, reason: 'backlog_empty', message: 'No pending tasks remain in roadmap backlog.' };
     }
 
+    const contextPaths = [...new Set([...(nextTask.files || []), 'src/registry.mjs'])];
     const fileContexts = [];
-    for (const rel of nextTask.files || []) {
+    for (const rel of contextPaths) {
       const { normalized, resolvedTarget } = validateSafeEditPath(workspaceDir, rel);
       try {
         const content = await readFile(resolvedTarget, 'utf8');
         fileContexts.push({ path: normalized, content: content.slice(0, 12000) });
       } catch (err) {
         if (err.code === 'ENOENT') {
-          fileContexts.push({ path: normalized, content: '(file does not exist yet)' });
+          if ((nextTask.files || []).includes(rel)) {
+            fileContexts.push({ path: normalized, content: '(file does not exist yet)' });
+          }
         } else {
           throw err;
         }
@@ -364,8 +367,17 @@ export function createAiTaskRunner(deps = {}) {
         }
 
         if (config.aiRunner.testCommand) {
+          // Strip all secrets (STREAK_PAT, GEMINI_API_KEY, TELEGRAM_BOT_TOKEN, etc.) from child test env
+          const safeTestEnv = {
+            PATH: process.env.PATH || '',
+            HOME: process.env.HOME || '',
+            TMPDIR: process.env.TMPDIR || '/tmp',
+            USER: process.env.USER || '',
+            LANG: process.env.LANG || 'C.UTF-8',
+            NODE_ENV: 'test',
+          };
           try {
-            await execImpl(config.aiRunner.testCommand, { cwd: workspaceDir, timeout: 180000 });
+            await execImpl(config.aiRunner.testCommand, { cwd: workspaceDir, env: safeTestEnv, timeout: 180000 });
           } catch (testErr) {
             lastErrorOutput = `${testErr.stdout || ''}\n${testErr.stderr || ''}`.trim().slice(0, 1500);
             await rollback();
