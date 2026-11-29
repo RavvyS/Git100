@@ -1,5 +1,5 @@
 import { execFile, exec } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -56,10 +56,19 @@ export function parseStructuredAiPayload(rawText) {
   return parsed;
 }
 
+function parseJsonObject(rawText) {
+  const cleaned = String(rawText || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(cleaned);
+}
+
 /**
- * Calls Gemini or an OpenAI-compatible endpoint to produce a strictly scoped JSON patch.
+ * Calls Gemini or an OpenAI-compatible endpoint returning raw JSON text.
  */
-async function requestAiPatch({ provider, model, apiKey, baseUrl, prompt, fetchImpl }) {
+async function callAiJson({ provider, model, apiKey, baseUrl, prompt, fetchImpl }) {
   if (!apiKey) {
     throw new Error(`AI runner enabled (${provider}), but GEMINI_API_KEY / OPENAI_API_KEY is not set.`);
   }
@@ -81,11 +90,9 @@ async function requestAiPatch({ provider, model, apiKey, baseUrl, prompt, fetchI
     if (!res.ok) {
       throw new Error(`Gemini API ${res.status}: ${data?.error?.message || res.statusText}`);
     }
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    return parseStructuredAiPayload(text);
+    return data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   }
 
-  // OpenAI-compatible Chat Completions
   const endpoint = `${(baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '')}/chat/completions`;
   const res = await fetchImpl(endpoint, {
     method: 'POST',
@@ -110,8 +117,36 @@ async function requestAiPatch({ provider, model, apiKey, baseUrl, prompt, fetchI
   if (!res.ok) {
     throw new Error(`OpenAI-compatible API ${res.status}: ${data?.error?.message || res.statusText}`);
   }
-  const text = data?.choices?.[0]?.message?.content;
+  return data?.choices?.[0]?.message?.content || '';
+}
+
+async function requestAiPatch(args) {
+  const text = await callAiJson(args);
   return parseStructuredAiPayload(text);
+}
+
+async function requestBacklogRefill(args) {
+  const text = await callAiJson(args);
+  const parsed = parseJsonObject(text);
+  if (!Array.isArray(parsed?.tasks) || parsed.tasks.length === 0) {
+    throw new Error('AI backlog refill did not return a non-empty tasks array.');
+  }
+  return parsed.tasks;
+}
+
+async function listExistingProjectModules(workspaceDir) {
+  const found = [];
+  for (const relDir of ['src/tools', 'src/packs/dsa']) {
+    try {
+      const entries = await readdir(path.join(workspaceDir, relDir));
+      for (const name of entries) {
+        if (name.endsWith('.mjs')) found.push(`${relDir}/${name}`);
+      }
+    } catch {
+      // Directory may not exist in every target repo
+    }
+  }
+  return found.sort();
 }
 
 /**
@@ -140,23 +175,90 @@ export async function peekNextBacklogTask(workspaceDir, backlogRelPath = 'roadma
 }
 
 /**
- * Tier-2 Autonomous AI Task Runner.
- * Generates a real code change for the next pending backlog item, executes the project's
- * real verification command (`testCommand`), and rolls back cleanly if tests fail.
+ * Tier-2 Autonomous AI Task Runner for 365+ day hands-off resilience:
+ *  - Auto-refills roadmap/backlog.json from roadmap/365-day-roadmap.json when pending tasks run out.
+ *  - Runs the project's real verification command (`testCommand`).
+ *  - Performs up to `maxRepairRetries` (default 1) self-repair attempt if tests fail, feeding exact test errors back.
+ *  - Atomically rolls back modified + newly created files if verification still fails.
  */
 export function createAiTaskRunner(deps = {}) {
   const fetchImpl = deps.fetchImpl || globalThis.fetch;
   const execImpl = deps.execImpl || execAsync;
   const execFileImpl = deps.execFileImpl || execFileAsync;
   const patchGenerator = deps.patchGenerator || requestAiPatch;
+  const backlogRefiller = deps.backlogRefiller || requestBacklogRefill;
+
+  async function refillBacklogIfPossible({ config, workspaceDir, backlogPath, backlog }) {
+    const roadmapRel = config.aiRunner.roadmapPath || 'roadmap/365-day-roadmap.json';
+    const roadmapFull = path.resolve(workspaceDir, roadmapRel);
+    let roadmapText = '';
+    try {
+      roadmapText = await readFile(roadmapFull, 'utf8');
+    } catch {
+      return null;
+    }
+
+    const existingTasks = backlog?.tasks || [];
+    const maxDay = existingTasks.reduce((m, t) => Math.max(m, Number(t.day || 0)), 0);
+    const existingModules = await listExistingProjectModules(workspaceDir);
+
+    const refillPrompt = [
+      'Generate the next 5 small, self-contained, zero-dependency engineering tasks for this 365-day project.',
+      'Each task MUST add a brand-new module file (e.g. src/tools/<slug>.mjs exporting `export const tool = defineTool(...)`) and its own dedicated test file (test/<slug>.test.mjs) so there are zero merge conflicts.',
+      `Continue day numbering starting from day ${maxDay + 1}.`,
+      `Existing modules already implemented (do NOT duplicate): ${JSON.stringify(existingModules)}`,
+      `Already listed task IDs (do NOT duplicate): ${JSON.stringify(existingTasks.map((t) => t.id))}`,
+      `Master 365-Day Roadmap:\n${roadmapText.slice(0, 10000)}`,
+      'Respond ONLY with JSON matching:',
+      '{ "tasks": [{ "day": 16, "id": "day-016-slug", "pack": "core-utilities", "title": "...", "description": "...", "files": ["src/registry.mjs"], "acceptanceCriteria": ["..."], "status": "pending" }] }',
+    ].join('\n\n');
+
+    const newTasks = await backlogRefiller({
+      provider: config.aiRunner.provider,
+      model: config.aiRunner.model,
+      apiKey: config.aiRunner.apiKey,
+      baseUrl: config.aiRunner.baseUrl,
+      prompt: refillPrompt,
+      fetchImpl,
+    });
+
+    const sanitized = newTasks.slice(0, 5).map((t, i) => ({
+      day: Number(t.day) || maxDay + i + 1,
+      id: String(t.id || `day-${String(maxDay + i + 1).padStart(3, '0')}-auto`),
+      pack: String(t.pack || 'core-utilities'),
+      title: String(t.title || `Auto Milestone Day ${maxDay + i + 1}`),
+      description: String(t.description || ''),
+      files: Array.isArray(t.files) ? t.files : ['src/registry.mjs'],
+      acceptanceCriteria: Array.isArray(t.acceptanceCriteria) ? t.acceptanceCriteria : ['npm test passes'],
+      status: 'pending',
+    }));
+
+    const updatedBacklog = {
+      project: backlog?.project || config.targetRepo?.repo || 'Project',
+      version: backlog?.version || 1,
+      tasks: [...existingTasks, ...sanitized],
+    };
+
+    await mkdir(path.dirname(backlogPath), { recursive: true });
+    await writeFile(backlogPath, `${JSON.stringify(updatedBacklog, null, 2)}\n`, 'utf8');
+    return { backlog: updatedBacklog, nextTask: sanitized[0] };
+  }
 
   async function runNextTask({ config, workspaceDir, dryRun = false, todayKey }) {
-    const { backlogPath, backlog, nextTask } = await peekNextBacklogTask(workspaceDir, config.aiRunner.backlogPath);
+    let { backlogPath, backlog, nextTask } = await peekNextBacklogTask(workspaceDir, config.aiRunner.backlogPath);
+
+    if (!nextTask && config.aiRunner.autoRefill !== false) {
+      const refilled = await refillBacklogIfPossible({ config, workspaceDir, backlogPath, backlog });
+      if (refilled) {
+        backlog = refilled.backlog;
+        nextTask = refilled.nextTask;
+      }
+    }
+
     if (!nextTask) {
       return { ok: false, reason: 'backlog_empty', message: 'No pending tasks remain in roadmap backlog.' };
     }
 
-    // Gather scoped context for files referenced by the task
     const fileContexts = [];
     for (const rel of nextTask.files || []) {
       const { normalized, resolvedTarget } = validateSafeEditPath(workspaceDir, rel);
@@ -172,8 +274,9 @@ export function createAiTaskRunner(deps = {}) {
       }
     }
 
-    const prompt = [
-      'Complete the following scoped software engineering task cleanly and minimally.',
+    const basePrompt = [
+      'Complete the following scoped software engineering task cleanly with zero external runtime dependencies.',
+      'Prefer creating dedicated new module + test files (e.g. src/tools/<id>.mjs exporting `export const tool = defineTool(...)` and test/<id>.test.mjs).',
       `Task ID: ${nextTask.id} (Day ${nextTask.day})`,
       `Title: ${nextTask.title}`,
       `Description: ${nextTask.description}`,
@@ -186,125 +289,147 @@ export function createAiTaskRunner(deps = {}) {
       '{ "commitMessage": "feat(...): ...", "summary": "short explanation", "edits": [{ "path": "relative/path", "action": "write", "content": "full file content" }] }',
     ].join('\n\n');
 
-    const patch = await patchGenerator({
-      provider: config.aiRunner.provider,
-      model: config.aiRunner.model,
-      apiKey: config.aiRunner.apiKey,
-      baseUrl: config.aiRunner.baseUrl,
-      prompt,
-      fetchImpl,
-    });
+    const maxRetries = Math.max(0, Number(config.aiRunner.maxRepairRetries ?? 1));
+    let lastErrorOutput = '';
+    let lastPatch = null;
 
-    if (patch.edits.length > config.aiRunner.maxFilesPerTask) {
-      return {
-        ok: false,
-        reason: 'too_many_files',
-        task: nextTask,
-        message: `AI proposed ${patch.edits.length} file edits, exceeding limit ${config.aiRunner.maxFilesPerTask}.`,
-      };
-    }
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      const prompt =
+        attempt === 0
+          ? basePrompt
+          : [
+              basePrompt,
+              `Your previous attempt failed verification (${config.aiRunner.testCommand}). Fix the failure cleanly and return the complete corrected JSON edits.`,
+              `Previous proposed edits:\n${JSON.stringify(lastPatch?.edits?.map((e) => e.path) || [])}`,
+              `Verification failure output:\n${lastErrorOutput}`,
+            ].join('\n\n');
 
-    // Snapshot original files so any CI failure restores the workspace atomically
-    const snapshots = [];
-    for (const edit of patch.edits) {
-      const { normalized, resolvedTarget } = validateSafeEditPath(workspaceDir, edit.path);
-      let existed = true;
-      let previousContent = null;
-      try {
-        previousContent = await readFile(resolvedTarget, 'utf8');
-      } catch (err) {
-        if (err.code === 'ENOENT') {
-          existed = false;
-        } else {
-          throw err;
-        }
-      }
-      snapshots.push({ normalized, resolvedTarget, existed, previousContent });
-    }
+      const patch = await patchGenerator({
+        provider: config.aiRunner.provider,
+        model: config.aiRunner.model,
+        apiKey: config.aiRunner.apiKey,
+        baseUrl: config.aiRunner.baseUrl,
+        prompt,
+        fetchImpl,
+      });
+      lastPatch = patch;
 
-    const rollback = async () => {
-      for (const snap of snapshots) {
-        if (snap.existed) {
-          await writeFile(snap.resolvedTarget, snap.previousContent, 'utf8');
-        } else {
-          await rm(snap.resolvedTarget, { force: true });
-        }
-      }
-    };
-
-    try {
-      // Apply proposed file edits
-      for (let i = 0; i < patch.edits.length; i += 1) {
-        const edit = patch.edits[i];
-        const { resolvedTarget } = snapshots[i];
-        if (edit.action === 'delete') {
-          await rm(resolvedTarget, { force: true });
-        } else {
-          await mkdir(path.dirname(resolvedTarget), { recursive: true });
-          await writeFile(resolvedTarget, String(edit.content ?? ''), 'utf8');
-        }
+      if (patch.edits.length > config.aiRunner.maxFilesPerTask) {
+        return {
+          ok: false,
+          reason: 'too_many_files',
+          task: nextTask,
+          message: `AI proposed ${patch.edits.length} file edits, exceeding limit ${config.aiRunner.maxFilesPerTask}.`,
+        };
       }
 
-      // Run strict CI verification gate (build/lint/tests)
-      if (config.aiRunner.testCommand) {
+      // Snapshot original files so any failure restores the workspace atomically
+      const snapshots = [];
+      for (const edit of patch.edits) {
+        const { normalized, resolvedTarget } = validateSafeEditPath(workspaceDir, edit.path);
+        let existed = true;
+        let previousContent = null;
         try {
-          await execImpl(config.aiRunner.testCommand, { cwd: workspaceDir, timeout: 180000 });
-        } catch (testErr) {
+          previousContent = await readFile(resolvedTarget, 'utf8');
+        } catch (err) {
+          if (err.code === 'ENOENT') {
+            existed = false;
+          } else {
+            throw err;
+          }
+        }
+        snapshots.push({ normalized, resolvedTarget, existed, previousContent });
+      }
+
+      const rollback = async () => {
+        for (const snap of snapshots) {
+          if (snap.existed) {
+            await writeFile(snap.resolvedTarget, snap.previousContent, 'utf8');
+          } else {
+            await rm(snap.resolvedTarget, { force: true });
+          }
+        }
+      };
+
+      try {
+        for (let i = 0; i < patch.edits.length; i += 1) {
+          const edit = patch.edits[i];
+          const { resolvedTarget } = snapshots[i];
+          if (edit.action === 'delete') {
+            await rm(resolvedTarget, { force: true });
+          } else {
+            await mkdir(path.dirname(resolvedTarget), { recursive: true });
+            await writeFile(resolvedTarget, String(edit.content ?? ''), 'utf8');
+          }
+        }
+
+        if (config.aiRunner.testCommand) {
+          try {
+            await execImpl(config.aiRunner.testCommand, { cwd: workspaceDir, timeout: 180000 });
+          } catch (testErr) {
+            lastErrorOutput = `${testErr.stdout || ''}\n${testErr.stderr || ''}`.trim().slice(0, 1500);
+            await rollback();
+            if (attempt < maxRetries) {
+              continue; // Retry once with exact CI error feedback
+            }
+            return {
+              ok: false,
+              reason: 'ci_failed',
+              attempts: attempt + 1,
+              task: nextTask,
+              message: `Verification failed (${config.aiRunner.testCommand}) after ${attempt + 1} attempt(s); workspace rolled back cleanly.`,
+              output: lastErrorOutput,
+            };
+          }
+        }
+
+        if (dryRun) {
           await rollback();
           return {
-            ok: false,
-            reason: 'ci_failed',
+            ok: true,
+            dryRun: true,
+            attempts: attempt + 1,
             task: nextTask,
-            message: `Verification failed (${config.aiRunner.testCommand}); workspace rolled back cleanly.`,
-            output: `${testErr.stdout || ''}\n${testErr.stderr || ''}`.trim().slice(0, 1500),
+            commitMessage: patch.commitMessage,
+            summary: patch.summary || nextTask.title,
+            editedFiles: snapshots.map((s) => s.normalized),
           };
         }
-      }
 
-      if (dryRun) {
-        await rollback();
+        const updatedTasks = backlog.tasks.map((t) =>
+          t.id === nextTask.id ? { ...t, status: 'done', completedAt: todayKey, commitMessage: patch.commitMessage } : t,
+        );
+        await writeFile(backlogPath, `${JSON.stringify({ ...backlog, tasks: updatedTasks }, null, 2)}\n`, 'utf8');
+
+        const gitEnv = {
+          ...process.env,
+          ...(config.author.name ? { GIT_AUTHOR_NAME: config.author.name, GIT_COMMITTER_NAME: config.author.name } : {}),
+          ...(config.author.email
+            ? { GIT_AUTHOR_EMAIL: config.author.email, GIT_COMMITTER_EMAIL: config.author.email }
+            : {}),
+        };
+
+        const pathsToStage = [...snapshots.map((s) => s.normalized), path.relative(workspaceDir, backlogPath)];
+        await execFileImpl('git', ['add', '--', ...pathsToStage], { cwd: workspaceDir, env: gitEnv });
+        await execFileImpl('git', ['commit', '-m', patch.commitMessage], { cwd: workspaceDir, env: gitEnv });
+        await execFileImpl('git', ['push', 'origin', config.targetRepo.defaultBranch], { cwd: workspaceDir, env: gitEnv });
+
         return {
           ok: true,
-          dryRun: true,
+          dryRun: false,
+          attempts: attempt + 1,
           task: nextTask,
           commitMessage: patch.commitMessage,
           summary: patch.summary || nextTask.title,
           editedFiles: snapshots.map((s) => s.normalized),
         };
+      } catch (err) {
+        await rollback();
+        throw err;
       }
-
-      // Mark task completed in backlog
-      const updatedTasks = backlog.tasks.map((t) =>
-        t.id === nextTask.id ? { ...t, status: 'done', completedAt: todayKey, commitMessage: patch.commitMessage } : t,
-      );
-      await writeFile(backlogPath, `${JSON.stringify({ ...backlog, tasks: updatedTasks }, null, 2)}\n`, 'utf8');
-
-      // Stage, commit with verified author identity, and push to defaultBranch
-      const gitEnv = {
-        ...process.env,
-        ...(config.author.name ? { GIT_AUTHOR_NAME: config.author.name, GIT_COMMITTER_NAME: config.author.name } : {}),
-        ...(config.author.email
-          ? { GIT_AUTHOR_EMAIL: config.author.email, GIT_COMMITTER_EMAIL: config.author.email }
-          : {}),
-      };
-
-      const pathsToStage = [...snapshots.map((s) => s.normalized), path.relative(workspaceDir, backlogPath)];
-      await execFileImpl('git', ['add', '--', ...pathsToStage], { cwd: workspaceDir, env: gitEnv });
-      await execFileImpl('git', ['commit', '-m', patch.commitMessage], { cwd: workspaceDir, env: gitEnv });
-      await execFileImpl('git', ['push', 'origin', config.targetRepo.defaultBranch], { cwd: workspaceDir, env: gitEnv });
-
-      return {
-        ok: true,
-        dryRun: false,
-        task: nextTask,
-        commitMessage: patch.commitMessage,
-        summary: patch.summary || nextTask.title,
-        editedFiles: snapshots.map((s) => s.normalized),
-      };
-    } catch (err) {
-      await rollback();
-      throw err;
     }
+
+    return { ok: false, reason: 'ci_failed', task: nextTask, message: 'AI task runner exhausted retries.' };
   }
 
   return { runNextTask };

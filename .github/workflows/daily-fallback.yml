@@ -102,3 +102,27 @@ jobs:
             ARGS="$ARGS --workspace=../target-project"
           fi
           node ./bin/git100.mjs run $ARGS
+
+      - name: Persist streak state and prevent 60-day Actions cron auto-pause
+        if: ${{ inputs.dry_run != true }}
+        working-directory: engine
+        run: |
+          LAST_COMMIT_TS=$(git log -1 --format=%ct)
+          NOW_TS=$(date +%s)
+          AGE_DAYS=$(( (NOW_TS - LAST_COMMIT_TS) / 86400 ))
+          CHANGED=$(git status --porcelain streak-state.json)
+          # Commit state updates when streak-state.json changed after a ship OR at least once every 25 days
+          # Author is github-actions[bot] so this engine keep-alive never inflates your personal graph,
+          # while pushing via STREAK_PAT resets GitHub's 60-day scheduled workflow inactivity timer.
+          if [ -n "$CHANGED" ] || [ "$AGE_DAYS" -ge 25 ]; then
+            if [ -z "$CHANGED" ]; then
+              node -e "const fs=require('fs');const s=JSON.parse(fs.readFileSync('streak-state.json','utf8'));s.lastKeepAliveAt=new Date().toISOString();fs.writeFileSync('streak-state.json',JSON.stringify(s,null,2)+'\n');"
+            fi
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add streak-state.json
+            if ! git diff --cached --quiet; then
+              git commit -m "chore(state): update streak state & 60-day schedule keep-alive"
+              git push origin main
+            fi
+          fi

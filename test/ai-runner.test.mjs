@@ -67,7 +67,7 @@ test('AI task runner rolls back modified AND new files when testCommand fails', 
 
     const config = {
       ...structuredClone(DEFAULT_CONFIG),
-      aiRunner: { ...DEFAULT_CONFIG.aiRunner, enabled: true, testCommand: 'npm test', apiKey: 'test-key' },
+      aiRunner: { ...DEFAULT_CONFIG.aiRunner, enabled: true, testCommand: 'npm test', apiKey: 'test-key', maxRepairRetries: 0 },
     };
 
     const res = await runner.runNextTask({ config, workspaceDir: tmp, todayKey: '2026-11-28' });
@@ -120,6 +120,107 @@ test('AI task runner dry-run verifies testCommand and rolls back cleanly', async
     assert.equal(res.dryRun, true);
     assert.equal(testRan, true);
     await assert.rejects(() => access(path.join(tmp, 'src', 'util.js')));
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('AI task runner self-repairs on attempt #2 after initial CI test failure', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-ai-retry-'));
+  try {
+    await mkdir(path.join(tmp, 'roadmap'), { recursive: true });
+    await writeFile(
+      path.join(tmp, 'roadmap', 'backlog.json'),
+      JSON.stringify({
+        tasks: [{ day: 11, id: 'task-011', title: 'Add helper', description: 'desc', files: [], status: 'pending' }],
+      }),
+      'utf8',
+    );
+
+    let callCount = 0;
+    const runner = createAiTaskRunner({
+      patchGenerator: async ({ prompt }) => {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            commitMessage: 'feat: first broken try',
+            edits: [{ path: 'src/helper.mjs', action: 'write', content: 'export const x = BROKEN;' }],
+          };
+        }
+        assert.match(prompt, /SyntaxError/);
+        return {
+          commitMessage: 'feat: fixed helper',
+          edits: [{ path: 'src/helper.mjs', action: 'write', content: 'export const x = 42;' }],
+        };
+      },
+      execImpl: async () => {
+        if (callCount === 1) {
+          const err = new Error('Test failed');
+          err.stderr = 'SyntaxError: Unexpected identifier BROKEN';
+          throw err;
+        }
+        return { stdout: 'pass', stderr: '' };
+      },
+    });
+
+    const config = {
+      ...structuredClone(DEFAULT_CONFIG),
+      aiRunner: { ...DEFAULT_CONFIG.aiRunner, enabled: true, testCommand: 'npm test', apiKey: 'test-key', maxRepairRetries: 1 },
+    };
+
+    const res = await runner.runNextTask({ config, workspaceDir: tmp, dryRun: true, todayKey: '2026-11-29' });
+    assert.equal(res.ok, true);
+    assert.equal(res.attempts, 2);
+    assert.equal(res.commitMessage, 'feat: fixed helper');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('AI task runner auto-refills empty backlog from 365-day-roadmap.json', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-ai-refill-'));
+  try {
+    await mkdir(path.join(tmp, 'roadmap'), { recursive: true });
+    await writeFile(
+      path.join(tmp, 'roadmap', 'backlog.json'),
+      JSON.stringify({ project: 'DevToolkit', version: 1, tasks: [{ day: 15, id: 'day-015', status: 'done' }] }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(tmp, 'roadmap', '365-day-roadmap.json'),
+      JSON.stringify({ project: 'DevToolkit', totalDays: 365, phases: [{ month: 1, days: '1-30', title: 'Formatters' }] }),
+      'utf8',
+    );
+
+    const runner = createAiTaskRunner({
+      backlogRefiller: async () => [
+        {
+          day: 16,
+          id: 'day-016-yaml-json',
+          pack: 'core-utilities',
+          title: 'Add YAML tool',
+          description: 'Build YAML converter',
+          files: [],
+          acceptanceCriteria: ['npm test passes'],
+        },
+      ],
+      patchGenerator: async () => ({
+        commitMessage: 'feat(day-016): add yaml converter',
+        edits: [{ path: 'src/tools/yaml.mjs', action: 'write', content: 'export const ok = true;' }],
+      }),
+      execImpl: async () => ({ stdout: 'ok', stderr: '' }),
+    });
+
+    const config = {
+      ...structuredClone(DEFAULT_CONFIG),
+      aiRunner: { ...DEFAULT_CONFIG.aiRunner, enabled: true, testCommand: 'npm test', apiKey: 'test-key', autoRefill: true },
+    };
+
+    const res = await runner.runNextTask({ config, workspaceDir: tmp, dryRun: true, todayKey: '2026-11-29' });
+    assert.equal(res.ok, true);
+    assert.equal(res.task.id, 'day-016-yaml-json');
+    const saved = JSON.parse(await readFile(path.join(tmp, 'roadmap', 'backlog.json'), 'utf8'));
+    assert.equal(saved.tasks.length, 2);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

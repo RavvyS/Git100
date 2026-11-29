@@ -324,6 +324,7 @@ async function main() {
 
   const mode = command === 'status' ? 'status' : String(flags.mode || 'fallback');
   const workspaceDir = flags.workspace ? path.resolve(cwd, String(flags.workspace)) : cwd;
+  const statePath = path.resolve(cwd, 'streak-state.json');
 
   const result = await runHybridEngine({
     mode,
@@ -334,6 +335,7 @@ async function main() {
     notifier,
     aiRunner,
     workspaceDir,
+    statePath,
   });
 
   if (flags.json) {
