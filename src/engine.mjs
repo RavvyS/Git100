@@ -122,9 +122,8 @@ export async function runHybridEngine({
   }
 
   // --- FALLBACK (HYBRID SHIP) MODE ---
-  // Priority 0: Smart Activity Detection
+  // Priority 0: Smart Activity Detection (skip without dirtying streak-state.json)
   if (stats.committedToday && !force) {
-    await persistRun('skipped_already_active', { todayCount: stats.todayCount, shipped: false });
     await maybeWarnLowQueue(queuedPrs.length);
     return {
       ...summaryBase,

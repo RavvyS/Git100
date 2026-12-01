@@ -62,26 +62,20 @@ export function createGitHubClient({ token, fetchImpl = globalThis.fetch }) {
   }
 
   /**
-   * Fetches both exact local-day contribution count AND the 365-day contribution calendar.
+   * Fetches the 365-day contribution calendar and extracts the exact contribution count
+   * for `todayKey` directly from `contributionCalendar` (avoiding GitHub's fractional-UTC
+   * `contributionsCollection(from, to)` rounding bug that bleeds yesterday's commits into today).
    */
   async function getContributionSnapshot({ username, todayKey, timeZone = 'Asia/Colombo', targetDays = 365 }) {
     const dayRange = getUtcRangeForLocalDate(todayKey, timeZone);
     const windowRange = getWindowUtcRange(todayKey, timeZone, Math.min(365, targetDays));
+    const winFromUtc = `${windowRange.startDateKey}T00:00:00.000Z`;
+    const winToUtc = `${todayKey}T23:59:59.999Z`;
 
     const query = `
-      query Git100Contributions($login: String!, $dayFrom: DateTime!, $dayTo: DateTime!, $winFrom: DateTime!, $winTo: DateTime!) {
+      query Git100Contributions($login: String!, $winFrom: DateTime!, $winTo: DateTime!) {
         user(login: $login) {
           login
-          today: contributionsCollection(from: $dayFrom, to: $dayTo) {
-            totalCommitContributions
-            totalPullRequestContributions
-            totalIssueContributions
-            totalPullRequestReviewContributions
-            restrictedContributionsCount
-            contributionCalendar {
-              totalContributions
-            }
-          }
           year: contributionsCollection(from: $winFrom, to: $winTo) {
             contributionCalendar {
               totalContributions
@@ -105,10 +99,8 @@ export function createGitHubClient({ token, fetchImpl = globalThis.fetch }) {
         query,
         variables: {
           login: username,
-          dayFrom: dayRange.fromIso,
-          dayTo: dayRange.toIso,
-          winFrom: windowRange.fromIso,
-          winTo: windowRange.toIso,
+          winFrom: winFromUtc,
+          winTo: winToUtc,
         },
       }),
     });
@@ -122,14 +114,6 @@ export function createGitHubClient({ token, fetchImpl = globalThis.fetch }) {
       throw new Error(`GitHub user "${username}" not found.`);
     }
 
-    const todayBlock = user.today;
-    const exactTodayCount =
-      Number(todayBlock.totalCommitContributions || 0) +
-      Number(todayBlock.totalPullRequestContributions || 0) +
-      Number(todayBlock.totalIssueContributions || 0) +
-      Number(todayBlock.totalPullRequestReviewContributions || 0) +
-      Number(todayBlock.restrictedContributionsCount || 0);
-
     const calendarDays = [];
     for (const week of user.year.contributionCalendar.weeks || []) {
       for (const day of week.contributionDays || []) {
@@ -141,12 +125,10 @@ export function createGitHubClient({ token, fetchImpl = globalThis.fetch }) {
       }
     }
 
-    // Ensure today's calendar entry reflects exact timezone-bounded count
-    const idx = calendarDays.findIndex((d) => d.date === todayKey);
-    if (idx >= 0) {
-      calendarDays[idx].contributionCount = Math.max(calendarDays[idx].contributionCount, exactTodayCount);
-    } else {
-      calendarDays.push({ date: todayKey, contributionCount: exactTodayCount, weekday: new Date().getUTCDay() });
+    const todayEntry = calendarDays.find((d) => d.date === todayKey);
+    const exactTodayCount = todayEntry ? todayEntry.contributionCount : 0;
+    if (!todayEntry) {
+      calendarDays.push({ date: todayKey, contributionCount: 0, weekday: new Date(`${todayKey}T00:00:00Z`).getUTCDay() });
     }
 
     return {

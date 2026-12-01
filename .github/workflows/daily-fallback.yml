@@ -2,10 +2,12 @@ name: Git100 365-Day Hybrid Fallback
 
 on:
   schedule:
-    # Primary check: 22:17 Asia/Colombo (UTC+05:30) = 16:47 UTC (same calendar day in BOTH UTC & UTC+05:30)
+    # Staggered evening windows (Asia/Colombo UTC+05:30) — all share exact same date in UTC & UTC+05:30
+    # 21:45, 22:17, 22:47, 23:15 Asia/Colombo (idempotent guards against GitHub Actions cron delays)
+    - cron: '15 16 * * *'
     - cron: '47 16 * * *'
-    # Backup check:  23:02 Asia/Colombo (UTC+05:30) = 17:32 UTC (idempotent guard against cron delays/drops)
-    - cron: '32 17 * * *'
+    - cron: '17 17 * * *'
+    - cron: '45 17 * * *'
   workflow_dispatch:
     inputs:
       mode:
