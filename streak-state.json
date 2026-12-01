@@ -1,11 +1,20 @@
 {
   "targetDays": 365,
   "startedAt": "2026-11-30",
-  "lastRunAt": "2026-12-01T07:50:29.192Z",
-  "lastAction": "skipped_already_active",
-  "lastShippedDate": null,
-  "totalAutomatedShips": 0,
+  "lastRunAt": "2026-12-01T18:03:56.255Z",
+  "lastAction": "shipped_milestone_pr",
+  "lastShippedDate": "2026-12-01",
+  "totalAutomatedShips": 1,
   "history": [
+    {
+      "date": "2026-12-01",
+      "at": "2026-12-01T18:03:56.255Z",
+      "action": "shipped_milestone_pr",
+      "shipped": true,
+      "prNumber": 1,
+      "prTitle": "[Day 006] Add URL & Query-String Parser tool",
+      "sha": "e4c25b964eb70611afd179e1299e394d55796972"
+    },
     {
       "date": "2026-12-01",
       "at": "2026-12-01T07:50:29.192Z",
