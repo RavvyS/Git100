@@ -97,22 +97,29 @@ export async function runHybridEngine({
     }
   };
 
-  // --- REMIND MODE ---
+  // --- REMIND MODE (Daily 20:17 Status Report) ---
   if (mode === 'remind') {
     if (stats.committedToday && !force) {
+      const notifications = await notifier.send({
+        title: `Git100 Daily Check — Day ${stats.currentStreak}/${config.targetDays} Secured`,
+        message: `You already have ${stats.todayCount} GitHub contribution(s) today (${todayKey}). Longest streak: ${stats.longestStreak}d | PR queue: ${queuedPrs.length} | AI tasks: ${backlogInfo.pendingCount}. No automated push needed tonight.`,
+        priority: 'low',
+        tags: ['white_check_mark'],
+        clickUrl: repoUrl,
+      });
       await maybeWarnLowQueue(queuedPrs.length);
-      return { ...summaryBase, action: 'skipped_already_active' };
+      return { ...summaryBase, action: 'skipped_already_active', notifications };
     }
 
     const nextTargetDesc = queuedPrs[0]
       ? `Next queued PR: #${queuedPrs[0].number} "${queuedPrs[0].title}" (${queuedPrs.length} queued).`
       : backlogInfo.nextTask && config.aiRunner.enabled
         ? `PR queue empty; AI fallback will run "${backlogInfo.nextTask.title}".`
-        : 'PR queue is empty and AI fallback is off — push a commit before midnight!';
+        : 'PR queue is empty and AI fallback is off — push a commit manually before midnight!';
 
     const notifications = await notifier.send({
       title: `Git100 Reminder — Day ${stats.currentStreak + 1}/${config.targetDays} Pending`,
-      message: `No GitHub contributions detected yet for ${todayKey}. ${nextTargetDesc} Fallback runs at ${config.schedule.fallbackLocalTime} (${config.timezone}).`,
+      message: `No GitHub contributions detected yet for ${todayKey}. ${nextTargetDesc} Automated fallback window starts at 21:45 (${config.timezone}).`,
       priority: 'high',
       tags: ['bell'],
       clickUrl: `${repoUrl}/actions`,
@@ -132,18 +139,24 @@ export async function runHybridEngine({
     };
   }
 
-  // Priority 1: Pre-built CI-Green Milestone PR Queue
+  // Priority 1: Pre-built CI-Green Milestone PR Queue (fault-tolerant per PR)
   const skippedPrs = [];
+  const mergeErrors = [];
   if (config.prQueue.enabled && queuedPrs.length > 0) {
     for (const pr of queuedPrs) {
       let ci = { state: 'green', totalChecks: 0, checks: [] };
       if (config.prQueue.requireCiGreen) {
-        ci = await github.getCommitCiStatus({
-          owner: config.targetRepo.owner,
-          repo: config.targetRepo.repo,
-          sha: pr.sha,
-          requireAtLeastOneCheck: config.prQueue.requireAtLeastOneCheck,
-        });
+        try {
+          ci = await github.getCommitCiStatus({
+            owner: config.targetRepo.owner,
+            repo: config.targetRepo.repo,
+            sha: pr.sha,
+            requireAtLeastOneCheck: config.prQueue.requireAtLeastOneCheck,
+          });
+        } catch (ciErr) {
+          skippedPrs.push({ number: pr.number, title: pr.title, ciState: `check_error:${ciErr.message}` });
+          continue;
+        }
       }
 
       if (ci.state === 'green') {
@@ -152,14 +165,20 @@ export async function runHybridEngine({
 
         let mergeResult = { dryRun: true };
         if (!dryRun) {
-          mergeResult = await github.squashMergePullRequest({
-            owner: config.targetRepo.owner,
-            repo: config.targetRepo.repo,
-            pullNumber: pr.number,
-            sha: pr.sha,
-            commitTitle,
-            commitMessage,
-          });
+          try {
+            mergeResult = await github.squashMergePullRequest({
+              owner: config.targetRepo.owner,
+              repo: config.targetRepo.repo,
+              pullNumber: pr.number,
+              sha: pr.sha,
+              commitTitle,
+              commitMessage,
+            });
+          } catch (mergeErr) {
+            mergeErrors.push({ number: pr.number, title: pr.title, error: mergeErr.message });
+            skippedPrs.push({ number: pr.number, title: pr.title, ciState: `merge_error:${mergeErr.message}` });
+            continue;
+          }
         }
 
         const remainingQueue = Math.max(0, queuedPrs.length - 1);
@@ -170,10 +189,14 @@ export async function runHybridEngine({
           sha: mergeResult.sha || pr.sha,
         });
 
+        const mergeWarnNote = mergeErrors.length
+          ? ` Warning: earlier PR(s) failed to merge and need manual check: ${mergeErrors.map((e) => `#${e.number} (${e.error})`).join('; ')}.`
+          : '';
+
         await notifier.send({
           title: `Git100 Shipped PR #${pr.number} (Day ${stats.currentStreak + 1}/${config.targetDays})`,
-          message: `${dryRun ? '[DRY RUN] Would squash-merge' : 'Squash-merged'} "${pr.title}" into ${config.targetRepo.defaultBranch}. Remaining queued PRs: ${remainingQueue}.`,
-          priority: 'default',
+          message: `${dryRun ? '[DRY RUN] Would squash-merge' : 'Squash-merged'} "${pr.title}" into ${config.targetRepo.defaultBranch}. Remaining queued PRs: ${remainingQueue}.${mergeWarnNote}`,
+          priority: mergeErrors.length ? 'high' : 'default',
           tags: ['white_check_mark'],
           clickUrl: pr.htmlUrl,
         });
@@ -186,6 +209,7 @@ export async function runHybridEngine({
           shippedPr: pr,
           ci,
           mergeResult,
+          mergeErrors,
           remainingQueue,
         };
       }

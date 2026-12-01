@@ -48,3 +48,19 @@ test('getContributionSnapshot reads exact todayKey from contributionCalendar wit
   assert.equal(snap.days.find((d) => d.date === '2026-11-30').contributionCount, 5);
   assert.equal(capturedVars.winTo, '2026-12-01T23:59:59.999Z');
 });
+
+test('GitHub client automatically retries transient 502 server errors', async () => {
+  let attempts = 0;
+  const fakeFetch = async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return { ok: false, status: 502, statusText: 'Bad Gateway', text: async () => '{"message":"Bad Gateway"}' };
+    }
+    return { ok: true, status: 200, text: async () => '{"ok":true}' };
+  };
+
+  const client = createGitHubClient({ token: 'fake', fetchImpl: fakeFetch, retryDelayMs: 5 });
+  const data = await client.requestJson('https://api.github.com/zen');
+  assert.equal(attempts, 2);
+  assert.equal(data.ok, true);
+});

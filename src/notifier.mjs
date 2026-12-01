@@ -36,11 +36,12 @@ export function createNotifier(reminderConfig = {}, deps = {}) {
       }
     }
 
-    // 2. Telegram Bot API
+    // 2. Telegram Bot API (safely truncated to Telegram's 4096-char limit)
     if (reminderConfig.telegramBotToken && reminderConfig.telegramChatId) {
       try {
         const url = `https://api.telegram.org/bot${reminderConfig.telegramBotToken}/sendMessage`;
-        const text = clickUrl ? `${title}\n\n${message}\n${clickUrl}` : `${title}\n\n${message}`;
+        const fullText = clickUrl ? `${title}\n\n${message}\n\n${clickUrl}` : `${title}\n\n${message}`;
+        const text = fullText.length > 3900 ? `${fullText.slice(0, 3880)}...\n(truncated)` : fullText;
         const res = await fetchImpl(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -50,8 +51,13 @@ export function createNotifier(reminderConfig = {}, deps = {}) {
             disable_web_page_preview: true,
           }),
         });
+        if (!res.ok) {
+          const body = await res.text().catch(() => '');
+          console.error(`[git100-notify] Telegram API ${res.status}: ${body.slice(0, 300)}`);
+        }
         results.push({ channel: 'telegram', ok: res.ok, status: res.status });
       } catch (err) {
+        console.error(`[git100-notify] Telegram send error: ${err.message}`);
         results.push({ channel: 'telegram', ok: false, error: err.message });
       }
     }

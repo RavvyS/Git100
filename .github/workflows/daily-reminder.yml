@@ -47,3 +47,20 @@ jobs:
             FORCE_FLAG="--force"
           fi
           node ./bin/git100.mjs run --mode=remind $FORCE_FLAG
+
+      - name: Notify Telegram if reminder workflow failed
+        if: ${{ failure() && secrets.TELEGRAM_BOT_TOKEN != '' && secrets.TELEGRAM_CHAT_ID != '' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          MSG="Git100 REMINDER WORKFLOW FAILED — Manual Check Required!
+
+          Workflow: Git100 Daily Reminder
+          Please check your GitHub streak and Actions log:
+          ${RUN_URL}"
+          curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${MSG}" \
+            --data-urlencode "disable_web_page_preview=true" > /dev/null || true

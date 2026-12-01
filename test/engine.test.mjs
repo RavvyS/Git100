@@ -227,3 +227,65 @@ test('Dry-run never merges PRs or modifies state file', async () => {
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('Fault tolerance: if first PR fails to merge (409), engine ships next PR and warns on Telegram', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-merge-err-'));
+  try {
+    const config = makeConfig();
+    const prs = [
+      { number: 2, title: '[Day 007] Conflicted PR', sha: 'sha-2', htmlUrl: 'https://github.com/RavvyS/demo-app/pull/2' },
+      { number: 3, title: '[Day 008] Clean PR', sha: 'sha-3', htmlUrl: 'https://github.com/RavvyS/demo-app/pull/3' },
+    ];
+    const deps = makeFakeDeps({ todayCount: 0, prs });
+    deps.github.squashMergePullRequest = async (payload) => {
+      if (payload.pullNumber === 2) {
+        throw new Error('GitHub API 405: Pull Request is not mergeable');
+      }
+      deps.merged.push(payload);
+      return { merged: true, sha: `merged-${payload.sha}` };
+    };
+
+    const result = await runHybridEngine({
+      mode: 'fallback',
+      config,
+      ...deps,
+      now: new Date('2026-12-01T16:47:00.000Z'),
+      workspaceDir: tmp,
+      statePath: path.join(tmp, 'streak-state.json'),
+    });
+
+    assert.equal(result.action, 'shipped_milestone_pr');
+    assert.equal(result.shippedPr.number, 3);
+    assert.equal(result.mergeErrors.length, 1);
+    assert.equal(deps.notifications[0].priority, 'high');
+    assert.match(deps.notifications[0].message, /failed to merge and need manual check.*#2/i);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Remind mode sends daily secured confirmation when user already committed today', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-remind-ok-'));
+  try {
+    const config = makeConfig();
+    const deps = makeFakeDeps({
+      todayCount: 3,
+      prs: Array.from({ length: 6 }, (_, i) => ({ number: i + 1, title: `PR ${i + 1}`, sha: `s-${i}` })),
+    });
+
+    const result = await runHybridEngine({
+      mode: 'remind',
+      config,
+      ...deps,
+      now: new Date('2026-12-01T14:47:00.000Z'),
+      workspaceDir: tmp,
+      statePath: path.join(tmp, 'streak-state.json'),
+    });
+
+    assert.equal(result.action, 'skipped_already_active');
+    assert.equal(deps.notifications.length, 1);
+    assert.match(deps.notifications[0].title, /Secured/i);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

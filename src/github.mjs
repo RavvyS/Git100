@@ -25,12 +25,14 @@ export function extractMilestoneOrder(pr) {
  * Creates a GitHub GraphQL + REST client using native fetch.
  * @param {{ token: string, fetchImpl?: typeof fetch }} options
  */
-export function createGitHubClient({ token, fetchImpl = globalThis.fetch }) {
+export function createGitHubClient({ token, fetchImpl = globalThis.fetch, retryDelayMs = 1500 }) {
   if (!fetchImpl) {
     throw new Error('Global fetch is unavailable; Node 20+ is required.');
   }
 
-  async function requestJson(url, init = {}) {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function requestJson(url, init = {}, maxRetries = 2) {
     const headers = {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
@@ -39,26 +41,47 @@ export function createGitHubClient({ token, fetchImpl = globalThis.fetch }) {
       ...(init.headers || {}),
     };
 
-    const res = await fetchImpl(url, { ...init, headers });
-    const text = await res.text();
-    let data = null;
-    if (text) {
+    let lastErr;
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       try {
-        data = JSON.parse(text);
-      } catch {
-        data = { raw: text };
+        const res = await fetchImpl(url, { ...init, headers });
+        const text = await res.text();
+        let data = null;
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch {
+            data = { raw: text };
+          }
+        }
+
+        if (!res.ok) {
+          const msg = data?.message || res.statusText || `HTTP ${res.status}`;
+          const error = new Error(`GitHub API ${res.status}: ${msg}`);
+          error.status = res.status;
+          error.response = data;
+          if ([500, 502, 503, 504].includes(res.status) && attempt < maxRetries) {
+            lastErr = error;
+            await sleep(retryDelayMs * (attempt + 1));
+            continue;
+          }
+          throw error;
+        }
+
+        return data;
+      } catch (err) {
+        if (err.status && ![500, 502, 503, 504].includes(err.status)) {
+          throw err;
+        }
+        lastErr = err;
+        if (attempt < maxRetries) {
+          await sleep(retryDelayMs * (attempt + 1));
+          continue;
+        }
+        throw lastErr;
       }
     }
-
-    if (!res.ok) {
-      const msg = data?.message || res.statusText || `HTTP ${res.status}`;
-      const error = new Error(`GitHub API ${res.status}: ${msg}`);
-      error.status = res.status;
-      error.response = data;
-      throw error;
-    }
-
-    return data;
+    throw lastErr;
   }
 
   /**

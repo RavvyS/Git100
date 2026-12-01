@@ -135,3 +135,21 @@ jobs:
               git push origin main
             fi
           fi
+
+      - name: Notify Telegram if any workflow step failed
+        if: ${{ failure() && secrets.TELEGRAM_BOT_TOKEN != '' && secrets.TELEGRAM_CHAT_ID != '' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          MSG="Git100 WORKFLOW FAILED — Manual Check Required!
+
+          Workflow: Git100 365-Day Hybrid Fallback
+          Event: ${{ github.event_name }}
+          A step failed unexpectedly before completion. Please inspect the run log and push manually if today's streak is still pending:
+          ${RUN_URL}"
+          curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${MSG}" \
+            --data-urlencode "disable_web_page_preview=true" > /dev/null || true

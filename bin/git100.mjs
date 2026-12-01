@@ -351,10 +351,40 @@ async function main() {
   }
 }
 
+async function notifyFatalCrash(err) {
+  try {
+    const config = await loadConfig({ cwd: process.cwd() }).catch(() => ({
+      reminders: {
+        ntfyUrl: process.env.NTFY_URL || 'https://ntfy.sh',
+        ntfyTopic: process.env.NTFY_TOPIC || '',
+        telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
+        telegramChatId: process.env.TELEGRAM_CHAT_ID || '',
+        webhookUrl: process.env.WEBHOOK_URL || '',
+        macosDesktop: false,
+      },
+    }));
+    const notifier = createNotifier(config.reminders);
+    const runUrl =
+      process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
+        ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
+        : '';
+    await notifier.send({
+      title: 'Git100 ERROR — Manual Check Required!',
+      message: `Git100 encountered an unexpected error and could not verify or push today's streak commit.\n\nError: ${err?.message || String(err)}\n\nPlease check GitHub Actions and push manually if needed before midnight.`,
+      priority: 'urgent',
+      tags: ['rotating_light'],
+      clickUrl: runUrl,
+    });
+  } catch (notifyErr) {
+    console.error(`Failed to dispatch crash alert: ${notifyErr.message}`);
+  }
+}
+
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isDirectRun) {
-  main().catch((err) => {
+  main().catch(async (err) => {
     console.error(`Git100 error: ${err.message}`);
+    await notifyFatalCrash(err);
     process.exitCode = 1;
   });
 }
