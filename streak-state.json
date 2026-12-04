@@ -1,11 +1,20 @@
 {
   "targetDays": 365,
   "startedAt": "2026-11-30",
-  "lastRunAt": "2026-12-01T18:03:56.255Z",
+  "lastRunAt": "2026-12-04T23:14:52.356Z",
   "lastAction": "shipped_milestone_pr",
-  "lastShippedDate": "2026-12-01",
-  "totalAutomatedShips": 1,
+  "lastShippedDate": "2026-12-05",
+  "totalAutomatedShips": 2,
   "history": [
+    {
+      "date": "2026-12-05",
+      "at": "2026-12-04T23:14:52.356Z",
+      "action": "shipped_milestone_pr",
+      "shipped": true,
+      "prNumber": 2,
+      "prTitle": "[Day 007] Add String Case Converter tool",
+      "sha": "f965fcd3df8fcdf987f5506bb21667b85fce7d91"
+    },
     {
       "date": "2026-12-01",
       "at": "2026-12-01T18:03:56.255Z",
