@@ -289,3 +289,62 @@ test('Remind mode sends daily secured confirmation when user already committed t
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('UTC/IST split-date guard: late-night run (04:12 IST = 22:42 UTC) checks active UTC date instead of tomorrow', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-split-date-'));
+  try {
+    const config = makeConfig();
+    let requestedDateKey = null;
+    const deps = makeFakeDeps({
+      todayCount: 2,
+      prs: [{ number: 15, title: '[Day 011] Guarded PR', sha: 'sha-15', htmlUrl: 'https://github.com/RavvyS/demo-app/pull/15' }],
+    });
+    const origSnap = deps.github.getContributionSnapshot;
+    deps.github.getContributionSnapshot = async (args) => {
+      requestedDateKey = args.todayKey;
+      return origSnap(args);
+    };
+
+    // 2026-12-05T22:42Z is 2026-12-06 04:12 Asia/Colombo (local=Dec 6, UTC=Dec 5)
+    const result = await runHybridEngine({
+      mode: 'fallback',
+      config,
+      ...deps,
+      now: new Date('2026-12-05T22:42:00.000Z'),
+      workspaceDir: tmp,
+      statePath: path.join(tmp, 'streak-state.json'),
+    });
+
+    assert.equal(requestedDateKey, '2026-12-05');
+    assert.equal(result.todayKey, '2026-12-05');
+    assert.equal(result.utcOverlap.localDate, '2026-12-06');
+    assert.equal(result.utcOverlap.utcDate, '2026-12-05');
+    assert.equal(result.action, 'skipped_already_active');
+    assert.equal(deps.merged.length, 0);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Remind mode recognizes enabled AI runner with autoRefill when queue and backlog are empty', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-remind-ai-'));
+  try {
+    const config = makeConfig({ aiRunner: { ...DEFAULT_CONFIG.aiRunner, enabled: true, autoRefill: true } });
+    const deps = makeFakeDeps({ todayCount: 0, prs: [] });
+
+    const result = await runHybridEngine({
+      mode: 'remind',
+      config,
+      ...deps,
+      now: new Date('2026-12-08T14:47:00.000Z'),
+      workspaceDir: tmp,
+      statePath: path.join(tmp, 'streak-state.json'),
+    });
+
+    assert.equal(result.action, 'reminder_sent');
+    assert.match(deps.notifications[0].message, /auto-refill/i);
+    assert.doesNotMatch(deps.notifications[0].message, /AI fallback is off/i);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

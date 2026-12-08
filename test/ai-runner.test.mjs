@@ -7,15 +7,21 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promise
 import { DEFAULT_CONFIG } from '../src/config.mjs';
 import { createAiTaskRunner, parseStructuredAiPayload, validateSafeEditPath } from '../src/ai-runner.mjs';
 
-test('validateSafeEditPath blocks traversal and sensitive files', () => {
+test('validateSafeEditPath blocks traversal, sensitive files, and paths outside allowlist', () => {
   const root = '/tmp/project';
   assert.throws(() => validateSafeEditPath(root, '../secrets.txt'), /traversal/i);
   assert.throws(() => validateSafeEditPath(root, '.github/workflows/ci.yml'), /Protected path/i);
   assert.throws(() => validateSafeEditPath(root, '.git/config'), /Protected path/i);
   assert.throws(() => validateSafeEditPath(root, '.env'), /Protected path/i);
+  assert.throws(() => validateSafeEditPath(root, 'package.json'), /Protected path/i);
+  assert.throws(() => validateSafeEditPath(root, 'bin/devtoolkit.mjs'), /Protected path/i);
 
-  const ok = validateSafeEditPath(root, 'src/helper.mjs');
-  assert.equal(ok.normalized, 'src/helper.mjs');
+  const strictAllow = ['src/tools/', 'src/packs/dsa/', 'test/', 'roadmap/'];
+  assert.throws(() => validateSafeEditPath(root, 'src/index.mjs', strictAllow), /outside allowed AI directories/i);
+  assert.throws(() => validateSafeEditPath(root, 'web/app.js', strictAllow), /outside allowed AI directories/i);
+
+  const ok = validateSafeEditPath(root, 'src/tools/html-entities.mjs', strictAllow);
+  assert.equal(ok.normalized, 'src/tools/html-entities.mjs');
 });
 
 test('parseStructuredAiPayload handles markdown-fenced JSON cleanly', () => {

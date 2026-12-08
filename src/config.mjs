@@ -32,8 +32,12 @@ export const DEFAULT_CONFIG = {
     provider: 'gemini',
     model: 'gemini-3.8-flash',
     backlogPath: 'roadmap/backlog.json',
+    roadmapPath: 'roadmap/365-day-roadmap.json',
     testCommand: 'npm test',
     maxFilesPerTask: 4,
+    maxRepairRetries: 1,
+    autoRefill: true,
+    allowedPathPrefixes: ['src/', 'test/', 'roadmap/'],
   },
   reminders: {
     ntfyUrl: 'https://ntfy.sh',
@@ -53,6 +57,15 @@ function parseIntOr(value, fallback) {
   if (value === undefined || value === '') return fallback;
   const parsed = Number.parseInt(String(value), 10);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function parseCsvList(value, fallback) {
+  if (value === undefined || value === '') return fallback;
+  const items = String(value)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return items.length > 0 ? items : fallback;
 }
 
 /**
@@ -127,6 +140,12 @@ export async function loadConfig(options = {}) {
       model: env.GIT100_AI_MODEL || raw.aiRunner?.model || DEFAULT_CONFIG.aiRunner.model,
       backlogPath: env.GIT100_BACKLOG_PATH || raw.aiRunner?.backlogPath || DEFAULT_CONFIG.aiRunner.backlogPath,
       testCommand: env.GIT100_TEST_COMMAND || raw.aiRunner?.testCommand || DEFAULT_CONFIG.aiRunner.testCommand,
+      allowedPathPrefixes: parseCsvList(
+        env.GIT100_AI_ALLOWED_PATHS,
+        Array.isArray(raw.aiRunner?.allowedPathPrefixes)
+          ? raw.aiRunner.allowedPathPrefixes
+          : DEFAULT_CONFIG.aiRunner.allowedPathPrefixes,
+      ),
       apiKey: env.GEMINI_API_KEY || env.OPENAI_API_KEY || '',
       baseUrl: env.OPENAI_BASE_URL || '',
     },

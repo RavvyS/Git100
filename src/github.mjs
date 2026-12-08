@@ -166,18 +166,32 @@ export function createGitHubClient({ token, fetchImpl = globalThis.fetch, retryD
 
   /**
    * Lists open milestone PRs carrying the configured label, sorted in roadmap day order.
+   * Security guard: defaults to same-repository branches only (blocks external forks)
+   * and optionally restricts to a single trusted PR author (`allowedAuthor`).
    */
-  async function listQueuedMilestonePRs({ owner, repo, label = 'git100-ready', defaultBranch = 'main' }) {
+  async function listQueuedMilestonePRs({
+    owner,
+    repo,
+    label = 'git100-ready',
+    defaultBranch = 'main',
+    allowedAuthor = '',
+    sameRepoOnly = true,
+  }) {
     const url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls?state=open&base=${encodeURIComponent(defaultBranch)}&per_page=100`;
     const pulls = await requestJson(url);
+    const expectedRepo = `${owner}/${repo}`.toLowerCase();
+    const expectedAuthor = String(allowedAuthor || '').toLowerCase();
 
     const matching = pulls
       .filter((pr) => !pr.draft)
+      .filter((pr) => !sameRepoOnly || pr.head?.repo?.full_name?.toLowerCase() === expectedRepo)
+      .filter((pr) => !expectedAuthor || pr.user?.login?.toLowerCase() === expectedAuthor)
       .filter((pr) => !label || (pr.labels || []).some((l) => l.name?.toLowerCase() === label.toLowerCase()))
       .map((pr) => ({
         number: pr.number,
         title: pr.title,
         htmlUrl: pr.html_url,
+        author: pr.user?.login || '',
         branch: pr.head?.ref,
         sha: pr.head?.sha,
         mergeableState: pr.mergeable_state,

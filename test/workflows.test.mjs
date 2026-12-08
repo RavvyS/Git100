@@ -22,3 +22,16 @@ test('GitHub Actions workflows never reference secrets.* directly inside if: exp
     });
   }
 });
+
+test('daily-reminder.yml checks out target-project and forwards GIT100_AI_ENABLED', async () => {
+  const content = await readFile(path.resolve(process.cwd(), '.github', 'workflows', 'daily-reminder.yml'), 'utf8');
+  assert.match(content, /path:\s*target-project/);
+  assert.match(content, /GIT100_AI_ENABLED:\s*\$\{\{\s*vars\.GIT100_AI_ENABLED\s*\}\}/);
+  assert.match(content, /--workspace=\.\.\/target-project/);
+});
+
+test('daily-fallback.yml includes daytime stale-schedule guard and lockfile-aware npm install', async () => {
+  const content = await readFile(path.resolve(process.cwd(), '.github', 'workflows', 'daily-fallback.yml'), 'utf8');
+  assert.match(content, /id:\s*schedule_guard/);
+  assert.match(content, /if \[ -f package-lock\.json \]/);
+});

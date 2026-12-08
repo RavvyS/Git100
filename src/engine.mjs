@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { calculateStreakStats, getDateKeyInTimeZone, getUtcOverlapInfo } from './date.mjs';
+import { calculateStreakStats, getUtcOverlapInfo } from './date.mjs';
 import { readStreakState, writeStreakState } from './config.mjs';
 import { peekNextBacklogTask } from './ai-runner.mjs';
 
@@ -22,8 +22,14 @@ export async function runHybridEngine({
   workspaceDir = config.cwd || process.cwd(),
   statePath = path.resolve(workspaceDir, 'streak-state.json'),
 }) {
-  const todayKey = getDateKeyInTimeZone(now, config.timezone);
   const utcOverlap = getUtcOverlapInfo(now, config.timezone);
+  // GitHub's GraphQL contributionCalendar buckets commits by UTC calendar date.
+  // During the post-midnight local / pre-midnight UTC split window (e.g. 00:00-05:29 IST = 18:30-23:59 UTC),
+  // any commit pushed right now credits `utcDate`, so evaluate against `utcDate` instead of tomorrow's empty UTC bucket.
+  const todayKey =
+    !utcOverlap.alignedWithUtc && utcOverlap.utcDate < utcOverlap.localDate
+      ? utcOverlap.utcDate
+      : utcOverlap.localDate;
 
   // 1. Live GitHub contribution snapshot across all repositories
   const snapshot = await github.getContributionSnapshot({
@@ -42,6 +48,8 @@ export async function runHybridEngine({
         repo: config.targetRepo.repo,
         label: config.prQueue.label,
         defaultBranch: config.targetRepo.defaultBranch,
+        allowedAuthor: config.username,
+        sameRepoOnly: true,
       })
     : [];
 
@@ -87,10 +95,13 @@ export async function runHybridEngine({
 
   const maybeWarnLowQueue = async (remainingCount) => {
     if (config.prQueue.enabled && remainingCount < config.prQueue.lowWaterMark) {
+      const aiNote = config.aiRunner.enabled
+        ? ' Tier-2 AI fallback is active, or queue a fresh batch of PRs for reviewed merges.'
+        : ` Queue a fresh batch so your ${config.targetDays}-day streak stays automated.`;
       await notifier.send({
         title: `Git100: Milestone PR Queue Low (${remainingCount} left)`,
-        message: `Only ${remainingCount} PR(s) labeled "${config.prQueue.label}" remain in ${config.targetRepo.owner}/${config.targetRepo.repo}. Queue a fresh batch so your ${config.targetDays}-day streak stays automated.`,
-        priority: 'high',
+        message: `Only ${remainingCount} PR(s) labeled "${config.prQueue.label}" remain in ${config.targetRepo.owner}/${config.targetRepo.repo}.${aiNote}`,
+        priority: config.aiRunner.enabled ? 'default' : 'high',
         tags: ['warning'],
         clickUrl: `${repoUrl}/pulls`,
       });
@@ -115,7 +126,9 @@ export async function runHybridEngine({
       ? `Next queued PR: #${queuedPrs[0].number} "${queuedPrs[0].title}" (${queuedPrs.length} queued).`
       : backlogInfo.nextTask && config.aiRunner.enabled
         ? `PR queue empty; AI fallback will run "${backlogInfo.nextTask.title}".`
-        : 'PR queue is empty and AI fallback is off — push a commit manually before midnight!';
+        : config.aiRunner.enabled && config.aiRunner.autoRefill !== false
+          ? 'PR queue empty; AI fallback will auto-refill the backlog from the 365-day roadmap.'
+          : 'PR queue is empty and AI fallback is off — push a commit manually before midnight!';
 
     const notifications = await notifier.send({
       title: `Git100 Reminder — Day ${stats.currentStreak + 1}/${config.targetDays} Pending`,

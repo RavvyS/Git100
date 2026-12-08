@@ -14,7 +14,7 @@
   },
   "author": {
     "name": "RavvyS",
-    "email": "it23182950@my.sliit.lk"
+    "email": ""
   },
   "prQueue": {
     "enabled": true,
@@ -33,7 +33,13 @@
     "testCommand": "npm test",
     "maxFilesPerTask": 4,
     "maxRepairRetries": 1,
-    "autoRefill": true
+    "autoRefill": true,
+    "allowedPathPrefixes": [
+      "src/tools/",
+      "src/packs/dsa/",
+      "test/",
+      "roadmap/"
+    ]
   },
   "reminders": {
     "ntfyUrl": "https://ntfy.sh",

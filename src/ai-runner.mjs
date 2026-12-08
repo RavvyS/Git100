@@ -6,13 +6,14 @@ import { promisify } from 'node:util';
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
-const FORBIDDEN_PATH_PREFIXES = ['.git/', '.github/workflows/', '.env'];
+const FORBIDDEN_PATH_PREFIXES = ['.git/', '.github/', '.env', 'package.json', 'package-lock.json', 'bin/'];
 
 /**
- * Validates that a model-proposed file path stays strictly within workspaceDir
- * and does not touch sensitive workflow, git, or secret files.
+ * Validates that a model-proposed file path stays strictly within workspaceDir,
+ * does not touch sensitive workflow, git, package, CLI, or secret files, and
+ * (when `allowedPrefixes` is supplied) resides strictly inside an allowlisted directory.
  */
-export function validateSafeEditPath(workspaceDir, relativePath) {
+export function validateSafeEditPath(workspaceDir, relativePath, allowedPrefixes = null) {
   if (!relativePath || typeof relativePath !== 'string') {
     throw new Error('Edit path must be a non-empty string.');
   }
@@ -23,6 +24,19 @@ export function validateSafeEditPath(workspaceDir, relativePath) {
   for (const forbidden of FORBIDDEN_PATH_PREFIXES) {
     if (normalized === forbidden || normalized.startsWith(forbidden) || normalized.endsWith('/.env')) {
       throw new Error(`Protected path cannot be modified by AI runner: ${relativePath}`);
+    }
+  }
+  if (Array.isArray(allowedPrefixes) && allowedPrefixes.length > 0) {
+    const allowed = allowedPrefixes.some((prefix) => {
+      const clean = String(prefix || '')
+        .replaceAll('\\', '/')
+        .replace(/^\/+/, '');
+      if (!clean) return false;
+      const dirPrefix = clean.endsWith('/') ? clean : `${clean}/`;
+      return normalized === clean || normalized.startsWith(dirPrefix);
+    });
+    if (!allowed) {
+      throw new Error(`Path outside allowed AI directories (${allowedPrefixes.join(', ')}): ${relativePath}`);
     }
   }
   const resolvedRoot = path.resolve(workspaceDir);
@@ -338,9 +352,13 @@ export function createAiTaskRunner(deps = {}) {
       }
     }
 
+    const allowedPrefixes = config.aiRunner.allowedPathPrefixes || null;
     const basePrompt = [
       'Complete the following scoped software engineering task cleanly with zero external runtime dependencies.',
-      'Prefer creating dedicated new module + test files (e.g. src/tools/<id>.mjs exporting `export const tool = defineTool(...)` and test/<id>.test.mjs).',
+      'Create dedicated new module + test files (e.g. src/tools/<id>.mjs exporting `export const tool = defineTool(...)` and test/<id>.test.mjs). Do NOT modify src/index.mjs or package.json.',
+      ...(allowedPrefixes?.length
+        ? [`Allowed directories for edits (strictly enforced — do NOT propose edits outside these prefixes): ${JSON.stringify(allowedPrefixes)}`]
+        : []),
       `Task ID: ${nextTask.id} (Day ${nextTask.day})`,
       `Title: ${nextTask.title}`,
       `Description: ${nextTask.description}`,
@@ -390,7 +408,7 @@ export function createAiTaskRunner(deps = {}) {
       // Snapshot original files so any failure restores the workspace atomically
       const snapshots = [];
       for (const edit of patch.edits) {
-        const { normalized, resolvedTarget } = validateSafeEditPath(workspaceDir, edit.path);
+        const { normalized, resolvedTarget } = validateSafeEditPath(workspaceDir, edit.path, allowedPrefixes);
         let existed = true;
         let previousContent = null;
         try {

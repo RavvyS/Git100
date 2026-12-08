@@ -74,7 +74,7 @@ function formatStatusReport(result, config) {
     `Git100 — 365-Day Hybrid Streak Engine`,
     `────────────────────────────────────────────────────`,
     `User / Target   : ${config.username} -> ${config.targetRepo.owner}/${config.targetRepo.repo} (${config.targetRepo.defaultBranch})`,
-    `Date (${config.timezone}) : ${result.todayKey}  ${utcOverlap.alignedWithUtc ? '[UTC aligned]' : `[UTC date: ${utcOverlap.utcDate}]`}`,
+    `Date (${config.timezone}) : ${result.todayKey}  ${utcOverlap.alignedWithUtc ? '[UTC aligned]' : `[local: ${utcOverlap.localDate}, UTC: ${utcOverlap.utcDate}]`}`,
     `Today Status    : ${stats.committedToday ? `DONE (${stats.todayCount} contribution(s))` : 'PENDING (0 contributions)'}`,
     `Current Streak  : ${stats.currentStreak} / ${stats.targetDays} days (${stats.progressPercent}%)`,
     `Longest Streak  : ${stats.longestStreak} days | Active in window: ${stats.activeDaysInWindow} days`,

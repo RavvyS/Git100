@@ -64,3 +64,53 @@ test('GitHub client automatically retries transient 502 server errors', async ()
   assert.equal(attempts, 2);
   assert.equal(data.ok, true);
 });
+
+test('listQueuedMilestonePRs blocks external forks and untrusted PR authors', async () => {
+  const fakeFetch = async () => ({
+    ok: true,
+    status: 200,
+    text: async () =>
+      JSON.stringify([
+        {
+          number: 10,
+          draft: false,
+          title: '[Day 011] Trusted same-repo PR',
+          html_url: 'https://github.com/RavvyS/devtoolkit/pull/10',
+          user: { login: 'RavvyS' },
+          head: { ref: 'milestone/day-011', sha: 'sha-10', repo: { full_name: 'RavvyS/devtoolkit' } },
+          labels: [{ name: 'git100-ready' }],
+        },
+        {
+          number: 11,
+          draft: false,
+          title: '[Day 009] External fork PR',
+          html_url: 'https://github.com/RavvyS/devtoolkit/pull/11',
+          user: { login: 'RavvyS' },
+          head: { ref: 'milestone/day-009', sha: 'sha-11', repo: { full_name: 'attacker/devtoolkit' } },
+          labels: [{ name: 'git100-ready' }],
+        },
+        {
+          number: 12,
+          draft: false,
+          title: '[Day 008] Other author PR',
+          html_url: 'https://github.com/RavvyS/devtoolkit/pull/12',
+          user: { login: 'stranger' },
+          head: { ref: 'milestone/day-008', sha: 'sha-12', repo: { full_name: 'RavvyS/devtoolkit' } },
+          labels: [{ name: 'git100-ready' }],
+        },
+      ]),
+  });
+
+  const client = createGitHubClient({ token: 'fake', fetchImpl: fakeFetch });
+  const prs = await client.listQueuedMilestonePRs({
+    owner: 'RavvyS',
+    repo: 'devtoolkit',
+    label: 'git100-ready',
+    allowedAuthor: 'RavvyS',
+    sameRepoOnly: true,
+  });
+
+  assert.equal(prs.length, 1);
+  assert.equal(prs[0].number, 10);
+  assert.equal(prs[0].author, 'RavvyS');
+});

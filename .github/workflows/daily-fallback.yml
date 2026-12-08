@@ -48,14 +48,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
+      - name: Guard against stale daytime GitHub cron lag
+        id: schedule_guard
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            UTC_HOUR=$(date -u +%H)
+            if [ "$((10#$UTC_HOUR))" -lt 15 ]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "Skipping stale GitHub Actions schedule run delayed past UTC midnight (UTC hour=$UTC_HOUR; valid window is 15:00-23:59 UTC)."
+              exit 0
+            fi
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
       - name: Checkout Git100 engine
+        if: ${{ steps.schedule_guard.outputs.skip != 'true' }}
         uses: actions/checkout@v4
         with:
           token: ${{ secrets.STREAK_PAT || secrets.GITHUB_TOKEN }}
           path: engine
 
       - name: Checkout separate target project (if configured)
-        if: ${{ vars.GIT100_TARGET_REPO != '' && format('{0}/{1}', vars.GIT100_TARGET_OWNER, vars.GIT100_TARGET_REPO) != github.repository }}
+        if: ${{ steps.schedule_guard.outputs.skip != 'true' && vars.GIT100_TARGET_REPO != '' && format('{0}/{1}', vars.GIT100_TARGET_OWNER, vars.GIT100_TARGET_REPO) != github.repository }}
         uses: actions/checkout@v4
         with:
           repository: ${{ vars.GIT100_TARGET_OWNER }}/${{ vars.GIT100_TARGET_REPO }}
@@ -64,16 +78,23 @@ jobs:
           path: target-project
 
       - name: Setup Node.js
+        if: ${{ steps.schedule_guard.outputs.skip != 'true' }}
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
       - name: Install target project dependencies (if AI runner enabled)
-        if: ${{ vars.GIT100_AI_ENABLED == 'true' && hashFiles('target-project/package.json') != '' }}
+        if: ${{ steps.schedule_guard.outputs.skip != 'true' && vars.GIT100_AI_ENABLED == 'true' && hashFiles('target-project/package.json') != '' }}
         working-directory: target-project
-        run: npm ci || npm install
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
 
       - name: Execute 365-day hybrid streak engine
+        if: ${{ steps.schedule_guard.outputs.skip != 'true' }}
         working-directory: engine
         env:
           STREAK_PAT: ${{ secrets.STREAK_PAT }}
@@ -90,6 +111,7 @@ jobs:
           GIT100_AI_ENABLED: ${{ vars.GIT100_AI_ENABLED }}
           GIT100_AI_PROVIDER: ${{ vars.GIT100_AI_PROVIDER }}
           GIT100_AI_MODEL: ${{ vars.GIT100_AI_MODEL }}
+          GIT100_AI_ALLOWED_PATHS: ${{ vars.GIT100_AI_ALLOWED_PATHS }}
           GIT100_TEST_COMMAND: ${{ vars.GIT100_TEST_COMMAND }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -113,7 +135,7 @@ jobs:
           node ./bin/git100.mjs run $ARGS
 
       - name: Persist streak state and prevent 60-day Actions cron auto-pause
-        if: ${{ inputs.dry_run != true }}
+        if: ${{ steps.schedule_guard.outputs.skip != 'true' && inputs.dry_run != true }}
         working-directory: engine
         run: |
           LAST_COMMIT_TS=$(git log -1 --format=%ct)
