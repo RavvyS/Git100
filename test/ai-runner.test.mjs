@@ -468,3 +468,90 @@ test('Gemini HTTP client fails over to fallback flash model on network timeout',
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('Gemini fallback discovery skips omni models and fast-fails 429 quota models to reach working flash model', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-ai-omni-skip-'));
+  try {
+    await mkdir(path.join(tmp, 'roadmap'), { recursive: true });
+    await writeFile(
+      path.join(tmp, 'roadmap', 'backlog.json'),
+      JSON.stringify({
+        tasks: [{ day: 11, id: 'day-011', title: 'Skip omni', description: 'desc', files: [], status: 'pending' }],
+      }),
+      'utf8',
+    );
+
+    const triedModels = [];
+    const fakeFetch = async (url) => {
+      if (url.includes('/v1beta/models?')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [
+              { name: 'models/gemini-omni-flash-preview', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-omni-1.2-flash', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-3.5-flash', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+            ],
+          }),
+        };
+      }
+      const match = url.match(/models\/([^:]+):generateContent/);
+      if (match) triedModels.push(match[1]);
+
+      if (url.includes('gemini-3.8-flash:')) {
+        return { ok: false, status: 503, statusText: 'Service Unavailable', json: async () => ({ error: { message: 'High demand' } }) };
+      }
+      if (url.includes('gemini-3.5-flash:')) {
+        return {
+          ok: false,
+          status: 429,
+          statusText: 'Too Many Requests',
+          json: async () => ({ error: { message: 'You exceeded your current quota, please check your billing details.' } }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      commitMessage: 'feat(day-011): add html entities via 2.5 flash',
+                      summary: 'Done',
+                      edits: [{ path: 'src/tools/html.mjs', action: 'write', content: 'export const ok = true;\n' }],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    };
+
+    const runner = createAiTaskRunner({
+      fetchImpl: fakeFetch,
+      retryDelayMs: 5,
+      execImpl: async () => ({ stdout: 'ok', stderr: '' }),
+    });
+
+    const config = {
+      ...structuredClone(DEFAULT_CONFIG),
+      aiRunner: { ...DEFAULT_CONFIG.aiRunner, enabled: true, model: 'gemini-3.8-flash', apiKey: 'test-key' },
+    };
+
+    const res = await runner.runNextTask({ config, workspaceDir: tmp, dryRun: true, todayKey: '2026-12-08' });
+    assert.equal(res.ok, true);
+    assert.ok(!triedModels.some((m) => /omni/i.test(m)), `Should never call omni models, got: ${triedModels.join(', ')}`);
+    // gemini-3.5-flash hit hard 429 quota and should have been attempted only ONCE (fast-fail, no retry)
+    assert.equal(triedModels.filter((m) => m === 'gemini-3.5-flash').length, 1);
+    assert.ok(triedModels.includes('gemini-2.5-flash'));
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

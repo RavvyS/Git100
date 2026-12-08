@@ -81,6 +81,26 @@ function parseJsonObject(rawText) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function scoreFallbackGeminiModel(name) {
+  let score = 0;
+  // Prefer standard Flash family first (higher free-tier RPM/RPD), keep Pro as last-resort backup pool
+  if (/flash/i.test(name)) score += 100;
+  else if (/pro/i.test(name)) score += 20;
+
+  // Prefer stable / latest aliases over preview/experimental builds
+  if (!/preview|exp/i.test(name)) score += 30;
+  if (/latest/i.test(name)) score += 10;
+
+  // Parse numeric major.minor version (e.g. 3.8 -> 38, 2.5 -> 25)
+  const verMatch = name.match(/gemini-(\d+(?:\.\d+)?)/i);
+  if (verMatch) {
+    score += Math.round(Number.parseFloat(verMatch[1]) * 10);
+  }
+  // Slightly prefer full flash over flash-lite when same generation, while still keeping lite high
+  if (/lite/i.test(name)) score -= 2;
+  return score;
+}
+
 async function discoverFallbackGeminiModels(apiKey, primaryModel, fetchImpl) {
   try {
     const res = await fetchImpl(
@@ -88,19 +108,23 @@ async function discoverFallbackGeminiModels(apiKey, primaryModel, fetchImpl) {
     );
     if (!res.ok) return [];
     const data = await res.json();
-    return (data.models || [])
+    const candidates = (data.models || [])
       .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
       .map((m) => String(m.name || '').replace(/^models\//, ''))
       .filter(
         (name) =>
           name &&
           name !== primaryModel &&
-          /gemini/i.test(name) &&
-          /flash/i.test(name) &&
-          !/image|tts|audio|live|embedding|vision|robotics|computer-use/i.test(name),
+          /^gemini-/i.test(name) &&
+          /(?:flash|pro)/i.test(name) &&
+          !/image|tts|audio|live|embedding|vision|robotics|computer-use|omni|deep-research|nano|aqa/i.test(name),
       )
-      .sort((a, b) => b.localeCompare(a))
-      .slice(0, 4);
+      .sort((a, b) => scoreFallbackGeminiModel(b) - scoreFallbackGeminiModel(a) || b.localeCompare(a))
+      .slice(0, 8);
+    if (candidates.length > 0) {
+      console.error(`[git100-ai] Discovered fallback models: ${candidates.join(', ')}`);
+    }
+    return candidates;
   } catch {
     return [];
   }
@@ -153,13 +177,17 @@ async function callAiJson({ provider, model, apiKey, baseUrl, prompt, fetchImpl,
           return answerPart?.text || '';
         }
 
-        const err = new Error(`Gemini API ${res.status} (${targetModel}): ${data?.error?.message || res.statusText}`);
+        const errMsg = data?.error?.message || res.statusText || `HTTP ${res.status}`;
+        const err = new Error(`Gemini API ${res.status} (${targetModel}): ${errMsg}`);
         err.status = res.status;
         lastErr = err;
         console.error(`[git100-ai] ${err.message}`);
 
+        // Fail fast on hard 0-quota / billing 429s so we immediately move to the next available model
+        const isHardQuota = res.status === 429 && /exceeded your current quota|billing|limit:\s*0/i.test(errMsg);
+
         // Retry transient capacity/rate-limit spikes with exponential backoff
-        if ((res.status === 429 || res.status === 503 || res.status === 500) && attempt < maxRetries) {
+        if (!isHardQuota && (res.status === 429 || res.status === 503 || res.status === 500) && attempt < maxRetries) {
           await sleep(retryDelayMs * (attempt + 1));
           continue;
         }
