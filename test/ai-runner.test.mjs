@@ -225,8 +225,40 @@ test('AI task runner auto-refills empty backlog from 365-day-roadmap.json', asyn
     const res = await runner.runNextTask({ config, workspaceDir: tmp, dryRun: true, todayKey: '2026-11-29' });
     assert.equal(res.ok, true);
     assert.equal(res.task.id, 'day-016-yaml-json');
+    // Dry-run must leave backlog.json untouched on disk
+    const drySaved = JSON.parse(await readFile(path.join(tmp, 'roadmap', 'backlog.json'), 'utf8'));
+    assert.equal(drySaved.tasks.length, 1);
+
+    // Non-dry run persists refilled tasks + marks completed task done
+    const gitCalls = [];
+    const liveRunner = createAiTaskRunner({
+      backlogRefiller: async () => [
+        {
+          day: 16,
+          id: 'day-016-yaml-json',
+          pack: 'core-utilities',
+          title: 'Add YAML tool',
+          description: 'Build YAML converter',
+          files: [],
+          acceptanceCriteria: ['npm test passes'],
+        },
+      ],
+      patchGenerator: async () => ({
+        commitMessage: 'feat(day-016): add yaml converter',
+        edits: [{ path: 'src/tools/yaml.mjs', action: 'write', content: 'export const ok = true;' }],
+      }),
+      execImpl: async () => ({ stdout: 'ok', stderr: '' }),
+      execFileImpl: async (cmd, args) => {
+        gitCalls.push([cmd, ...args]);
+        return { stdout: '', stderr: '' };
+      },
+    });
+    const liveRes = await liveRunner.runNextTask({ config, workspaceDir: tmp, dryRun: false, todayKey: '2026-11-29' });
+    assert.equal(liveRes.ok, true);
     const saved = JSON.parse(await readFile(path.join(tmp, 'roadmap', 'backlog.json'), 'utf8'));
     assert.equal(saved.tasks.length, 2);
+    assert.equal(saved.tasks[1].status, 'done');
+    assert.ok(gitCalls.some((c) => c[0] === 'git' && c[1] === 'push'));
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
@@ -311,6 +343,127 @@ test('Gemini HTTP client fails over to discovered flash model when primary retur
     assert.equal(res.ok, true);
     assert.equal(res.commitMessage, 'feat(day-011): add html entities');
     assert.ok(calledUrls.some((u) => u.includes('gemini-3.8-flash-lite:generateContent')));
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('AI task runner self-repairs when attempt #1 proposes a path outside allowedPathPrefixes', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-ai-path-repair-'));
+  try {
+    await mkdir(path.join(tmp, 'roadmap'), { recursive: true });
+    await writeFile(
+      path.join(tmp, 'roadmap', 'backlog.json'),
+      JSON.stringify({
+        tasks: [{ day: 11, id: 'day-011', title: 'Add html entities', description: 'desc', files: [], status: 'pending' }],
+      }),
+      'utf8',
+    );
+
+    let callCount = 0;
+    const runner = createAiTaskRunner({
+      patchGenerator: async ({ prompt }) => {
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            commitMessage: 'feat: edited index by mistake',
+            edits: [{ path: 'src/index.mjs', action: 'write', content: '// disallowed' }],
+          };
+        }
+        assert.match(prompt, /disallowed_path/i);
+        assert.match(prompt, /outside allowed AI directories/i);
+        return {
+          commitMessage: 'feat(day-011): add html entities tool',
+          edits: [{ path: 'src/tools/html-entities.mjs', action: 'write', content: 'export const ok = true;\n' }],
+        };
+      },
+      execImpl: async () => ({ stdout: 'ok', stderr: '' }),
+    });
+
+    const config = {
+      ...structuredClone(DEFAULT_CONFIG),
+      aiRunner: {
+        ...DEFAULT_CONFIG.aiRunner,
+        enabled: true,
+        apiKey: 'test-key',
+        maxRepairRetries: 1,
+        allowedPathPrefixes: ['src/tools/', 'src/packs/dsa/', 'test/', 'roadmap/'],
+      },
+    };
+
+    const res = await runner.runNextTask({ config, workspaceDir: tmp, dryRun: true, todayKey: '2026-12-08' });
+    assert.equal(res.ok, true);
+    assert.equal(res.attempts, 2);
+    assert.deepEqual(res.editedFiles, ['src/tools/html-entities.mjs']);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Gemini HTTP client fails over to fallback flash model on network timeout', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-ai-timeout-'));
+  try {
+    await mkdir(path.join(tmp, 'roadmap'), { recursive: true });
+    await writeFile(
+      path.join(tmp, 'roadmap', 'backlog.json'),
+      JSON.stringify({
+        tasks: [{ day: 11, id: 'day-011', title: 'Test timeout failover', description: 'desc', files: [], status: 'pending' }],
+      }),
+      'utf8',
+    );
+
+    const fakeFetch = async (url) => {
+      if (url.includes('/v1beta/models?')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            models: [{ name: 'models/gemini-3.8-flash-lite', supportedGenerationMethods: ['generateContent'] }],
+          }),
+        };
+      }
+      if (url.includes('gemini-3.8-flash:')) {
+        const timeoutErr = new Error('The operation was aborted due to timeout');
+        timeoutErr.name = 'TimeoutError';
+        throw timeoutErr;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      commitMessage: 'feat(day-011): recovered via failover',
+                      summary: 'Recovered after timeout',
+                      edits: [{ path: 'src/tools/html.mjs', action: 'write', content: 'export const ok = true;\n' }],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    };
+
+    const runner = createAiTaskRunner({
+      fetchImpl: fakeFetch,
+      retryDelayMs: 5,
+      execImpl: async () => ({ stdout: 'ok', stderr: '' }),
+    });
+
+    const config = {
+      ...structuredClone(DEFAULT_CONFIG),
+      aiRunner: { ...DEFAULT_CONFIG.aiRunner, enabled: true, model: 'gemini-3.8-flash', apiKey: 'test-key' },
+    };
+
+    const res = await runner.runNextTask({ config, workspaceDir: tmp, dryRun: true, todayKey: '2026-12-08' });
+    assert.equal(res.ok, true);
+    assert.equal(res.commitMessage, 'feat(day-011): recovered via failover');
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

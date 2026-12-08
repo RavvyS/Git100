@@ -32,7 +32,7 @@
     "roadmapPath": "roadmap/365-day-roadmap.json",
     "testCommand": "npm test",
     "maxFilesPerTask": 4,
-    "maxRepairRetries": 1,
+    "maxRepairRetries": 2,
     "autoRefill": true,
     "allowedPathPrefixes": [
       "src/tools/",
