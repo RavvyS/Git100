@@ -34,4 +34,5 @@ test('daily-fallback.yml includes daytime stale-schedule guard and lockfile-awar
   const content = await readFile(path.resolve(process.cwd(), '.github', 'workflows', 'daily-fallback.yml'), 'utf8');
   assert.match(content, /id:\s*schedule_guard/);
   assert.match(content, /if \[ -f package-lock\.json \]/);
+  assert.match(content, /STREAK_AUTHOR_EMAIL:\s*\$\{\{\s*secrets\.STREAK_AUTHOR_EMAIL\s*\|\|\s*vars\.STREAK_AUTHOR_EMAIL\s*\}\}/);
 });

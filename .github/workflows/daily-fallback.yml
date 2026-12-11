@@ -100,7 +100,7 @@ jobs:
           STREAK_PAT: ${{ secrets.STREAK_PAT }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STREAK_AUTHOR_NAME: ${{ vars.STREAK_AUTHOR_NAME }}
-          STREAK_AUTHOR_EMAIL: ${{ secrets.STREAK_AUTHOR_EMAIL }}
+          STREAK_AUTHOR_EMAIL: ${{ secrets.STREAK_AUTHOR_EMAIL || vars.STREAK_AUTHOR_EMAIL }}
           GIT100_USERNAME: ${{ vars.GIT100_USERNAME }}
           GIT100_TARGET_OWNER: ${{ vars.GIT100_TARGET_OWNER }}
           GIT100_TARGET_REPO: ${{ vars.GIT100_TARGET_REPO }}
