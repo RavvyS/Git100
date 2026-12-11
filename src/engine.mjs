@@ -84,6 +84,7 @@ export async function runHybridEngine({
       lastRunAt: now.toISOString(),
       lastAction: action,
       lastShippedDate: details.shipped ? todayKey : state.lastShippedDate,
+      lastRefillDispatchedDate: details.refillDispatched ? todayKey : state.lastRefillDispatchedDate || null,
       totalAutomatedShips: Number(state.totalAutomatedShips || 0) + (details.shipped ? 1 : 0),
       history: [
         { date: todayKey, at: now.toISOString(), action, ...details },
@@ -93,10 +94,56 @@ export async function runHybridEngine({
     await writeStreakState(statePath, nextState);
   };
 
-  const maybeWarnLowQueue = async (remainingCount) => {
+  const maybeDispatchPrQueueRefill = async (remainingCount) => {
+    if (
+      dryRun ||
+      remainingCount > 0 ||
+      !config.prQueue.enabled ||
+      config.prQueue.autoRefill === false ||
+      !config.aiRunner.enabled ||
+      typeof github.triggerWorkflowDispatch !== 'function'
+    ) {
+      return { dispatched: false };
+    }
+
+    const engineOwner = config.engineRepo?.owner;
+    const engineRepoName = config.engineRepo?.repo;
+    if (!engineOwner || !engineRepoName) {
+      return { dispatched: false };
+    }
+
+    const state = await readStreakState(statePath);
+    if (state.lastRefillDispatchedDate === todayKey) {
+      return { dispatched: false, alreadyDispatchedToday: true };
+    }
+
+    try {
+      await github.triggerWorkflowDispatch({
+        owner: engineOwner,
+        repo: engineRepoName,
+        workflowId: 'refill-pr-queue.yml',
+        ref: config.engineRepo?.defaultBranch || 'main',
+        inputs: {
+          count: String(config.prQueue.autoRefillBatchSize || 5),
+          dry_run: 'false',
+          force: 'false',
+        },
+      });
+      await writeStreakState(statePath, {
+        ...state,
+        lastRefillDispatchedDate: todayKey,
+      });
+      return { dispatched: true };
+    } catch (err) {
+      return { dispatched: false, error: err.message };
+    }
+  };
+
+  const maybeWarnLowQueue = async (remainingCount, refillTriggered = false) => {
+    if (refillTriggered) return;
     if (config.prQueue.enabled && remainingCount < config.prQueue.lowWaterMark) {
       const aiNote = config.aiRunner.enabled
-        ? ' Tier-2 AI fallback is active, or queue a fresh batch of PRs for reviewed merges.'
+        ? ' Tier-2 AI fallback & auto PR refill are active, or queue a fresh batch of PRs manually.'
         : ` Queue a fresh batch so your ${config.targetDays}-day streak stays automated.`;
       await notifier.send({
         title: `Git100: Milestone PR Queue Low (${remainingCount} left)`,
@@ -142,13 +189,15 @@ export async function runHybridEngine({
   }
 
   // --- FALLBACK (HYBRID SHIP) MODE ---
-  // Priority 0: Smart Activity Detection (skip without dirtying streak-state.json)
+  // Priority 0: Smart Activity Detection (skip without dirtying streak-state.json unless PR queue hits 0)
   if (stats.committedToday && !force) {
-    await maybeWarnLowQueue(queuedPrs.length);
+    const refillStatus = await maybeDispatchPrQueueRefill(queuedPrs.length);
+    await maybeWarnLowQueue(queuedPrs.length, refillStatus.dispatched);
     return {
       ...summaryBase,
       action: 'skipped_already_active',
-      message: `Already have ${stats.todayCount} GitHub contribution(s) on ${todayKey}. Skipping automated push.`,
+      prRefill: refillStatus,
+      message: `Already have ${stats.todayCount} GitHub contribution(s) on ${todayKey}. Skipping automated push.${refillStatus.dispatched ? ' Dispatched AI PR queue refill because queue is empty.' : ''}`,
     };
   }
 
@@ -202,19 +251,26 @@ export async function runHybridEngine({
           sha: mergeResult.sha || pr.sha,
         });
 
+        const refillStatus = await maybeDispatchPrQueueRefill(remainingQueue);
+        const refillNote = refillStatus.dispatched
+          ? ` PR queue is now empty — dispatched AI PR queue auto-refill for the next ${config.prQueue.autoRefillBatchSize || 5} PRs.`
+          : refillStatus.error
+            ? ` Note: failed to dispatch AI PR queue auto-refill (${refillStatus.error}).`
+            : '';
+
         const mergeWarnNote = mergeErrors.length
           ? ` Warning: earlier PR(s) failed to merge and need manual check: ${mergeErrors.map((e) => `#${e.number} (${e.error})`).join('; ')}.`
           : '';
 
         await notifier.send({
           title: `Git100 Shipped PR #${pr.number} (Day ${stats.currentStreak + 1}/${config.targetDays})`,
-          message: `${dryRun ? '[DRY RUN] Would squash-merge' : 'Squash-merged'} "${pr.title}" into ${config.targetRepo.defaultBranch}. Remaining queued PRs: ${remainingQueue}.${mergeWarnNote}`,
+          message: `${dryRun ? '[DRY RUN] Would squash-merge' : 'Squash-merged'} "${pr.title}" into ${config.targetRepo.defaultBranch}. Remaining queued PRs: ${remainingQueue}.${refillNote}${mergeWarnNote}`,
           priority: mergeErrors.length ? 'high' : 'default',
           tags: ['white_check_mark'],
           clickUrl: pr.htmlUrl,
         });
 
-        await maybeWarnLowQueue(remainingQueue);
+        await maybeWarnLowQueue(remainingQueue, refillStatus.dispatched);
 
         return {
           ...summaryBase,
@@ -224,6 +280,7 @@ export async function runHybridEngine({
           mergeResult,
           mergeErrors,
           remainingQueue,
+          prRefill: refillStatus,
         };
       }
 
@@ -258,9 +315,14 @@ export async function runHybridEngine({
         editedFiles: aiResult.editedFiles,
       });
 
+      const refillStatus = await maybeDispatchPrQueueRefill(queuedPrs.length);
+      const refillNote = refillStatus.dispatched
+        ? ` Also dispatched AI PR queue auto-refill for the next ${config.prQueue.autoRefillBatchSize || 5} PRs.`
+        : '';
+
       await notifier.send({
         title: `Git100 AI Task Shipped (Day ${stats.currentStreak + 1}/${config.targetDays})`,
-        message: `${dryRun ? '[DRY RUN] Verified' : 'Committed'} "${aiResult.commitMessage}" (${aiResult.editedFiles.length} file(s), tests passed).`,
+        message: `${dryRun ? '[DRY RUN] Verified' : 'Committed'} "${aiResult.commitMessage}" (${aiResult.editedFiles.length} file(s), tests passed).${refillNote}`,
         priority: 'default',
         tags: ['robot'],
         clickUrl: repoUrl,
@@ -271,6 +333,7 @@ export async function runHybridEngine({
         action: 'shipped_ai_task',
         skippedPrs,
         aiResult,
+        prRefill: refillStatus,
       };
     }
 

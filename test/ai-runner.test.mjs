@@ -555,3 +555,145 @@ test('Gemini fallback discovery skips omni models and fast-fails 429 quota model
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('refillPrQueue skips when open PRs exist unless forced, and opens zero-conflict labeled PRs when empty', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-refill-prs-'));
+  try {
+    await mkdir(path.join(tmp, 'roadmap'), { recursive: true });
+    await writeFile(
+      path.join(tmp, 'roadmap', 'backlog.json'),
+      JSON.stringify({
+        project: 'DevToolkit',
+        version: 1,
+        tasks: [
+          {
+            day: 16,
+            id: 'day-016-number-base',
+            title: 'Add Number Base Converter',
+            description: 'Build number-base',
+            files: [],
+            acceptanceCriteria: ['npm test passes'],
+            status: 'pending',
+          },
+          {
+            day: 17,
+            id: 'day-017-password-entropy',
+            title: 'Add Password Entropy Analyzer',
+            description: 'Build password-entropy',
+            files: [],
+            acceptanceCriteria: ['npm test passes'],
+            status: 'pending',
+          },
+        ],
+      }),
+      'utf8',
+    );
+
+    const gitCalls = [];
+    const createdPrs = [];
+    const notifications = [];
+
+    const makeGithub = (openPrs) => ({
+      async listQueuedMilestonePRs() {
+        return openPrs;
+      },
+      async createPullRequest(payload) {
+        const pr = { number: 11 + createdPrs.length, htmlUrl: `https://github.com/RavvyS/devtoolkit/pull/${11 + createdPrs.length}`, ...payload };
+        createdPrs.push(pr);
+        return pr;
+      },
+    });
+
+    const notifier = {
+      async send(note) {
+        notifications.push(note);
+        return [{ channel: 'mock', ok: true }];
+      },
+    };
+
+    const runner = createAiTaskRunner({
+      patchGenerator: async ({ prompt }) => {
+        if (prompt.includes('day-016-number-base')) {
+          return {
+            commitMessage: 'feat(day-016): add number base converter',
+            summary: 'Added number-base tool',
+            edits: [
+              { path: 'src/tools/number-base.mjs', action: 'write', content: 'export const ok = 16;\n' },
+              { path: 'test/number-base.test.mjs', action: 'write', content: '// test 16\n' },
+            ],
+          };
+        }
+        return {
+          commitMessage: 'feat(day-017): add password entropy analyzer',
+          summary: 'Added password-entropy tool',
+          edits: [
+            { path: 'src/tools/password-entropy.mjs', action: 'write', content: 'export const ok = 17;\n' },
+            { path: 'test/password-entropy.test.mjs', action: 'write', content: '// test 17\n' },
+          ],
+        };
+      },
+      execImpl: async () => ({ stdout: 'pass', stderr: '' }),
+      execFileImpl: async (cmd, args, opts) => {
+        gitCalls.push({ cmd, args, author: opts?.env?.GIT_AUTHOR_NAME });
+        return { stdout: '', stderr: '' };
+      },
+    });
+
+    const config = {
+      ...structuredClone(DEFAULT_CONFIG),
+      username: 'RavvyS',
+      targetRepo: { owner: 'RavvyS', repo: 'devtoolkit', defaultBranch: 'main' },
+      author: { name: 'RavvyS', email: 'test@example.com' },
+      aiRunner: {
+        ...DEFAULT_CONFIG.aiRunner,
+        enabled: true,
+        apiKey: 'test-key',
+        allowedPathPrefixes: ['src/tools/', 'src/packs/dsa/', 'test/', 'roadmap/'],
+      },
+    };
+
+    // 1. Non-empty queue skips cleanly
+    const skipped = await runner.refillPrQueue({
+      config,
+      workspaceDir: tmp,
+      github: makeGithub([{ number: 6, branch: 'milestone/day-011-html-entities' }]),
+      notifier,
+      count: 2,
+      todayKey: '2026-12-11',
+    });
+    assert.equal(skipped.action, 'skipped_queue_not_empty');
+    assert.equal(createdPrs.length, 0);
+
+    // 2. Empty queue generates 2 branches, opens 2 labeled PRs, updates backlog as github-actions[bot], and notifies Telegram
+    const res = await runner.refillPrQueue({
+      config,
+      workspaceDir: tmp,
+      github: makeGithub([]),
+      notifier,
+      count: 2,
+      todayKey: '2026-12-11',
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.action, 'refilled_pr_queue');
+    assert.equal(res.openedPrs.length, 2);
+    assert.equal(createdPrs[0].head, 'milestone/day-016-number-base');
+    assert.equal(createdPrs[0].title, '[Day 016] Add Number Base Converter');
+    assert.deepEqual(createdPrs[0].labels, ['git100-ready']);
+    assert.equal(createdPrs[1].head, 'milestone/day-017-password-entropy');
+
+    const savedBacklog = JSON.parse(await readFile(path.join(tmp, 'roadmap', 'backlog.json'), 'utf8'));
+    assert.equal(savedBacklog.tasks[0].status, 'queued_pr');
+    assert.equal(savedBacklog.tasks[0].prNumber, 11);
+    assert.equal(savedBacklog.tasks[1].status, 'queued_pr');
+    assert.equal(savedBacklog.tasks[1].prNumber, 12);
+
+    // Backlog commit on main uses github-actions[bot] author
+    const botCommit = gitCalls.find((c) => c.args[0] === 'commit' && c.author === 'github-actions[bot]');
+    assert.ok(botCommit, 'Expected backlog.json update commit authored by github-actions[bot]');
+
+    assert.equal(notifications.length, 1);
+    assert.match(notifications[0].title, /Reloaded PR Queue \(2 PRs\)/i);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

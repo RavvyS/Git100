@@ -108,6 +108,8 @@ jobs:
           GIT100_TIMEZONE: ${{ vars.GIT100_TIMEZONE }}
           GIT100_PR_LABEL: ${{ vars.GIT100_PR_LABEL }}
           GIT100_PR_QUEUE_ENABLED: ${{ inputs.skip_pr_queue == true && 'false' || 'true' }}
+          GIT100_PR_AUTO_REFILL: ${{ vars.GIT100_PR_AUTO_REFILL }}
+          GIT100_PR_REFILL_BATCH: ${{ vars.GIT100_PR_REFILL_BATCH }}
           GIT100_AI_ENABLED: ${{ vars.GIT100_AI_ENABLED }}
           GIT100_AI_PROVIDER: ${{ vars.GIT100_AI_PROVIDER }}
           GIT100_AI_MODEL: ${{ vars.GIT100_AI_MODEL }}

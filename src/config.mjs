@@ -26,6 +26,8 @@ export const DEFAULT_CONFIG = {
     requireAtLeastOneCheck: false,
     lowWaterMark: 5,
     mergeMethod: 'squash',
+    autoRefill: true,
+    autoRefillBatchSize: 5,
   },
   aiRunner: {
     enabled: false,
@@ -99,6 +101,11 @@ export async function loadConfig(options = {}) {
     cwd,
     username,
     token: env.STREAK_PAT || env.GIT100_GITHUB_TOKEN || env.GITHUB_TOKEN || '',
+    engineRepo: {
+      owner: env.GIT100_ENGINE_OWNER || ghOwner || username,
+      repo: env.GIT100_ENGINE_REPO || ghRepo || 'Git100',
+      defaultBranch: env.GIT100_ENGINE_BRANCH || 'main',
+    },
     targetRepo: {
       owner: targetOwner,
       repo: targetRepoName,
@@ -130,6 +137,14 @@ export async function loadConfig(options = {}) {
       lowWaterMark: parseIntOr(
         env.GIT100_QUEUE_LOW_WATER,
         raw.prQueue?.lowWaterMark ?? DEFAULT_CONFIG.prQueue.lowWaterMark,
+      ),
+      autoRefill: parseBool(
+        env.GIT100_PR_AUTO_REFILL,
+        raw.prQueue?.autoRefill ?? DEFAULT_CONFIG.prQueue.autoRefill,
+      ),
+      autoRefillBatchSize: parseIntOr(
+        env.GIT100_PR_REFILL_BATCH,
+        raw.prQueue?.autoRefillBatchSize ?? DEFAULT_CONFIG.prQueue.autoRefillBatchSize,
       ),
     },
     aiRunner: {

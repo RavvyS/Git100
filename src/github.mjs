@@ -273,7 +273,36 @@ export function createGitHubClient({ token, fetchImpl = globalThis.fetch, retryD
   }
 
   /**
-   * Triggers a workflow_dispatch event (used by CLI & companion).
+   * Opens a Pull Request and optionally applies labels (used by queue-pr and AI PR queue auto-refill).
+   */
+  async function createPullRequest({ owner, repo, title, head, base = 'main', body = '', labels = [] }) {
+    const encodedOwner = encodeURIComponent(owner);
+    const encodedRepo = encodeURIComponent(repo);
+    const pr = await requestJson(`${GITHUB_API_BASE}/repos/${encodedOwner}/${encodedRepo}/pulls`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, head, base, body }),
+    });
+
+    if (Array.isArray(labels) && labels.length > 0) {
+      await requestJson(`${GITHUB_API_BASE}/repos/${encodedOwner}/${encodedRepo}/issues/${pr.number}/labels`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ labels }),
+      });
+    }
+
+    return {
+      number: pr.number,
+      title: pr.title,
+      htmlUrl: pr.html_url,
+      branch: head,
+      labels,
+    };
+  }
+
+  /**
+   * Triggers a workflow_dispatch event (used by CLI, companion, and PR queue auto-refill).
    */
   async function triggerWorkflowDispatch({ owner, repo, workflowId = 'daily-fallback.yml', ref = 'main', inputs = {} }) {
     const url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/${encodeURIComponent(workflowId)}/dispatches`;
@@ -290,6 +319,7 @@ export function createGitHubClient({ token, fetchImpl = globalThis.fetch, retryD
     listQueuedMilestonePRs,
     getCommitCiStatus,
     squashMergePullRequest,
+    createPullRequest,
     triggerWorkflowDispatch,
   };
 }

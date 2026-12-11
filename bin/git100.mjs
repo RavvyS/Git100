@@ -107,6 +107,9 @@ Usage:
   git100 queue-pr --day <number> --title "<title>" [--branch <name>] [--body "<text>"]
       Push the current branch (or create milestone/day-NNN) and open a PR labeled git100-ready.
 
+  git100 refill-prs [--count 5] [--dry-run] [--force] [--workspace <dir>] [--json]
+      Use Gemini AI to build, test, and open a fresh batch of git100-ready PRs when the PR queue is empty.
+
   git100 init-target <project-dir> [--owner <owner>] [--repo <repo>] [--branch main] [--test-cmd "npm test"]
       Attach Git100 workflows, config, and backlog template to any real output project repository.
 
@@ -309,6 +312,41 @@ async function main() {
   const github = createGitHubClient({ token: config.token });
   const notifier = createNotifier(config.reminders);
   const aiRunner = createAiTaskRunner();
+
+  if (command === 'refill-prs') {
+    const workspaceDir = flags.workspace ? path.resolve(cwd, String(flags.workspace)) : cwd;
+    const count = flags.count ? Number.parseInt(String(flags.count), 10) : config.prQueue.autoRefillBatchSize || 5;
+    const result = await aiRunner.refillPrQueue({
+      config,
+      workspaceDir,
+      github,
+      notifier,
+      count,
+      force: Boolean(flags.force),
+      dryRun: Boolean(flags['dry-run']),
+    });
+    if (flags.json) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      console.log(`Git100 AI PR Queue Loader`);
+      console.log(`────────────────────────────────────────────────────`);
+      console.log(`Target Repo : ${config.targetRepo.owner}/${config.targetRepo.repo} (${config.targetRepo.defaultBranch})`);
+      console.log(`Action      : ${result.action}${result.dryRun ? ' [DRY RUN]' : ''}`);
+      console.log(`Opened PRs  : ${result.openedPrs.length} | Failed: ${result.failedTasks.length}`);
+      for (const pr of result.openedPrs) {
+        console.log(
+          `  - ${pr.dryRun ? '[DRY RUN]' : `#${pr.number}`} Day ${pr.day}: ${pr.title} (${pr.branch}) [${pr.editedFiles.join(', ')}] (attempts: ${pr.attempts})`,
+        );
+      }
+      for (const fail of result.failedTasks) {
+        console.log(`  ! Failed ${fail.taskId} (${fail.reason}): ${fail.message}`);
+      }
+      if (result.message) {
+        console.log(`Detail      : ${result.message}`);
+      }
+    }
+    return;
+  }
 
   if (command === 'trigger') {
     const workflowId = String(flags.workflow || 'daily-fallback.yml');

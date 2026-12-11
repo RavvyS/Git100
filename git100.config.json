@@ -22,7 +22,9 @@
     "requireCiGreen": true,
     "requireAtLeastOneCheck": false,
     "lowWaterMark": 5,
-    "mergeMethod": "squash"
+    "mergeMethod": "squash",
+    "autoRefill": true,
+    "autoRefillBatchSize": 5
   },
   "aiRunner": {
     "enabled": true,

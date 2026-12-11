@@ -1,0 +1,122 @@
+name: Git100 AI PR Queue Auto-Loader
+
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: 'Number of zero-conflict git100-ready PRs to generate'
+        required: false
+        default: '5'
+        type: string
+      dry_run:
+        description: 'Simulate AI generation and tests without pushing branches or opening PRs'
+        required: false
+        default: 'false'
+        type: boolean
+      force:
+        description: 'Generate PRs even if open git100-ready PRs already exist'
+        required: false
+        default: 'false'
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: git100-refill-prs
+  cancel-in-progress: false
+
+jobs:
+  refill-pr-queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Git100 engine
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.STREAK_PAT || secrets.GITHUB_TOKEN }}
+          path: engine
+
+      - name: Checkout target project (full history for branching)
+        if: ${{ vars.GIT100_TARGET_REPO != '' && format('{0}/{1}', vars.GIT100_TARGET_OWNER, vars.GIT100_TARGET_REPO) != github.repository }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.GIT100_TARGET_OWNER }}/${{ vars.GIT100_TARGET_REPO }}
+          ref: ${{ vars.GIT100_TARGET_BRANCH || 'main' }}
+          fetch-depth: 0
+          token: ${{ secrets.STREAK_PAT }}
+          path: target-project
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install target project dependencies
+        if: ${{ hashFiles('target-project/package.json') != '' }}
+        working-directory: target-project
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Run Gemini AI PR Queue Auto-Loader
+        working-directory: engine
+        env:
+          STREAK_PAT: ${{ secrets.STREAK_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STREAK_AUTHOR_NAME: ${{ vars.STREAK_AUTHOR_NAME }}
+          STREAK_AUTHOR_EMAIL: ${{ secrets.STREAK_AUTHOR_EMAIL || vars.STREAK_AUTHOR_EMAIL }}
+          GIT100_USERNAME: ${{ vars.GIT100_USERNAME }}
+          GIT100_TARGET_OWNER: ${{ vars.GIT100_TARGET_OWNER }}
+          GIT100_TARGET_REPO: ${{ vars.GIT100_TARGET_REPO }}
+          GIT100_TARGET_BRANCH: ${{ vars.GIT100_TARGET_BRANCH }}
+          GIT100_TIMEZONE: ${{ vars.GIT100_TIMEZONE }}
+          GIT100_PR_LABEL: ${{ vars.GIT100_PR_LABEL }}
+          GIT100_AI_ENABLED: ${{ vars.GIT100_AI_ENABLED }}
+          GIT100_AI_PROVIDER: ${{ vars.GIT100_AI_PROVIDER }}
+          GIT100_AI_MODEL: ${{ vars.GIT100_AI_MODEL }}
+          GIT100_AI_ALLOWED_PATHS: ${{ vars.GIT100_AI_ALLOWED_PATHS }}
+          GIT100_TEST_COMMAND: ${{ vars.GIT100_TEST_COMMAND }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_URL: ${{ vars.NTFY_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+        run: |
+          ARGS="--count=${{ inputs.count || '5' }}"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          if [ "${{ inputs.force }}" = "true" ]; then
+            ARGS="$ARGS --force"
+          fi
+          if [ -d "../target-project" ]; then
+            ARGS="$ARGS --workspace=../target-project"
+          fi
+          node ./bin/git100.mjs refill-prs $ARGS
+
+      - name: Notify Telegram if PR queue auto-loader failed
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            exit 0
+          fi
+          MSG="Git100 PR QUEUE REFILL WORKFLOW FAILED — Manual Check Recommended
+
+          Workflow: Git100 AI PR Queue Auto-Loader
+          Tier-2 direct fallback remains active as backup, but please check the run log:
+          ${RUN_URL}"
+          curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${MSG}" \
+            --data-urlencode "disable_web_page_preview=true" > /dev/null || true

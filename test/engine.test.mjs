@@ -348,3 +348,60 @@ test('Remind mode recognizes enabled AI runner with autoRefill when queue and ba
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('Auto-refill PR queue: merging the last PR dispatches refill-pr-queue.yml once per day', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-auto-refill-dispatch-'));
+  try {
+    const dispatches = [];
+    const config = makeConfig({
+      engineRepo: { owner: 'RavvyS', repo: 'Git100', defaultBranch: 'main' },
+      prQueue: { ...DEFAULT_CONFIG.prQueue, enabled: true, autoRefill: true, autoRefillBatchSize: 5 },
+      aiRunner: { ...DEFAULT_CONFIG.aiRunner, enabled: true },
+    });
+    const deps = makeFakeDeps({
+      todayCount: 0,
+      prs: [{ number: 10, title: '[Day 015] Final queued PR', sha: 'sha-10', htmlUrl: 'https://github.com/RavvyS/demo-app/pull/10' }],
+    });
+    deps.github.triggerWorkflowDispatch = async (payload) => {
+      dispatches.push(payload);
+      return {};
+    };
+
+    const statePath = path.join(tmp, 'streak-state.json');
+    const result = await runHybridEngine({
+      mode: 'fallback',
+      config,
+      ...deps,
+      now: new Date('2026-12-11T16:45:00.000Z'),
+      workspaceDir: tmp,
+      statePath,
+    });
+
+    assert.equal(result.action, 'shipped_milestone_pr');
+    assert.equal(result.remainingQueue, 0);
+    assert.equal(result.prRefill.dispatched, true);
+    assert.equal(dispatches.length, 1);
+    assert.equal(dispatches[0].workflowId, 'refill-pr-queue.yml');
+    assert.equal(dispatches[0].inputs.count, '5');
+
+    // A second run on the same day with 0 PRs and active today must NOT dispatch refill again
+    const deps2 = makeFakeDeps({ todayCount: 1, prs: [] });
+    deps2.github.triggerWorkflowDispatch = async (payload) => {
+      dispatches.push(payload);
+      return {};
+    };
+    const second = await runHybridEngine({
+      mode: 'fallback',
+      config,
+      ...deps2,
+      now: new Date('2026-12-11T17:15:00.000Z'),
+      workspaceDir: tmp,
+      statePath,
+    });
+    assert.equal(second.action, 'skipped_already_active');
+    assert.equal(second.prRefill.alreadyDispatchedToday, true);
+    assert.equal(dispatches.length, 1);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

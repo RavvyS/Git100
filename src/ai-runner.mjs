@@ -134,7 +134,7 @@ async function discoverFallbackGeminiModels(apiKey, primaryModel, fetchImpl) {
  * Calls Gemini or an OpenAI-compatible endpoint returning raw JSON text.
  * Includes automatic backoff retries on 429/503 spikes and dynamic model failover on 404/503.
  */
-async function callAiJson({ provider, model, apiKey, baseUrl, prompt, fetchImpl, retryDelayMs = 3000 }) {
+async function callAiJson({ provider, model, apiKey, baseUrl, prompt, fetchImpl, retryDelayMs = 3000, onModelSuccess = null }) {
   if (!apiKey) {
     throw new Error(`AI runner enabled (${provider}), but GEMINI_API_KEY / OPENAI_API_KEY is not set.`);
   }
@@ -172,6 +172,7 @@ async function callAiJson({ provider, model, apiKey, baseUrl, prompt, fetchImpl,
         const data = await res.json().catch(() => ({}));
         if (res.ok) {
           console.error(`[git100-ai] Received valid response from ${targetModel}.`);
+          if (typeof onModelSuccess === 'function') onModelSuccess(targetModel);
           const parts = data?.candidates?.[0]?.content?.parts || [];
           const answerPart = parts.find((p) => !p.thought && typeof p.text === 'string') || parts.at(-1);
           return answerPart?.text || '';
@@ -308,8 +309,18 @@ export function createAiTaskRunner(deps = {}) {
   const execImpl = deps.execImpl || execAsync;
   const execFileImpl = deps.execFileImpl || execFileAsync;
   const retryDelayMs = deps.retryDelayMs ?? 3000;
-  const patchGenerator = deps.patchGenerator || ((args) => requestAiPatch({ ...args, retryDelayMs }));
-  const backlogRefiller = deps.backlogRefiller || ((args) => requestBacklogRefill({ ...args, retryDelayMs }));
+  let stickyGeminiModel = null;
+  const resolveModel = (configModel, provider) =>
+    provider === 'gemini' && stickyGeminiModel ? stickyGeminiModel : configModel;
+  const onModelSuccess = (usedModel) => {
+    stickyGeminiModel = usedModel;
+  };
+  const patchGenerator =
+    deps.patchGenerator ||
+    ((args) => requestAiPatch({ ...args, model: resolveModel(args.model, args.provider), retryDelayMs, onModelSuccess }));
+  const backlogRefiller =
+    deps.backlogRefiller ||
+    ((args) => requestBacklogRefill({ ...args, model: resolveModel(args.model, args.provider), retryDelayMs, onModelSuccess }));
 
   async function refillBacklogIfPossible({ config, workspaceDir, backlogPath, backlog, dryRun = false }) {
     const roadmapRel = config.aiRunner.roadmapPath || 'roadmap/365-day-roadmap.json';
@@ -636,5 +647,432 @@ export function createAiTaskRunner(deps = {}) {
     return { ok: false, reason: lastFailureReason, task: nextTask, message: 'AI task runner exhausted retries.' };
   }
 
-  return { runNextTask };
+  /**
+   * Builds a clean milestone branch name from a backlog task (e.g. milestone/day-016-number-base).
+   */
+  function buildMilestoneBranchName(task) {
+    const padded = String(Number(task.day || 0)).padStart(3, '0');
+    const rawSlug = String(task.id || task.title || 'task')
+      .replace(/^day-\d+-?/i, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 36);
+    return `milestone/day-${padded}-${rawSlug || 'milestone'}`;
+  }
+
+  /**
+   * Autonomous PR Queue Auto-Loader:
+   * When the `git100-ready` PR queue runs empty (or when `force` is set), generates up to `count`
+   * verified, zero-conflict milestone branches off `main` using Gemini AI + secret-stripped `npm test`,
+   * opens Pull Requests labeled `git100-ready`, updates `roadmap/backlog.json` as `github-actions[bot]`,
+   * and notifies Telegram with the exact reloaded batch summary.
+   */
+  async function refillPrQueue({
+    config,
+    workspaceDir,
+    github,
+    notifier = null,
+    count = config.prQueue?.autoRefillBatchSize || 5,
+    force = false,
+    dryRun = false,
+    todayKey = new Date().toISOString().slice(0, 10),
+  }) {
+    const owner = config.targetRepo.owner;
+    const repo = config.targetRepo.repo;
+    const defaultBranch = config.targetRepo.defaultBranch || 'main';
+    const label = config.prQueue?.label || 'git100-ready';
+
+    const existingPrs = await github.listQueuedMilestonePRs({
+      owner,
+      repo,
+      label,
+      defaultBranch,
+      allowedAuthor: config.username,
+      sameRepoOnly: true,
+    });
+
+    if (existingPrs.length > 0 && !force) {
+      return {
+        ok: true,
+        action: 'skipped_queue_not_empty',
+        openCount: existingPrs.length,
+        openedPrs: [],
+        failedTasks: [],
+        message: `PR queue already has ${existingPrs.length} open "${label}" PR(s). Skipping AI PR refill.`,
+      };
+    }
+
+    const targetCount = Math.max(1, Math.min(10, Number(count) || 5));
+    let { backlogPath, backlog } = await peekNextBacklogTask(workspaceDir, config.aiRunner.backlogPath);
+    if (!backlog) {
+      backlog = { project: repo, version: 1, tasks: [] };
+    }
+
+    // Keep PR branches strictly zero-conflict (never allow editing roadmap/ inside a PR branch)
+    const configuredAllow = Array.isArray(config.aiRunner.allowedPathPrefixes)
+      ? config.aiRunner.allowedPathPrefixes
+      : ['src/tools/', 'src/packs/dsa/', 'test/'];
+    const prAllowedPrefixes = configuredAllow.filter((p) => !/^roadmap\/?$/i.test(String(p).trim()));
+    const prConfig = {
+      ...config,
+      aiRunner: {
+        ...config.aiRunner,
+        allowedPathPrefixes: prAllowedPrefixes.length > 0 ? prAllowedPrefixes : ['src/tools/', 'src/packs/dsa/', 'test/'],
+      },
+    };
+
+    const existingBranches = new Set(existingPrs.map((p) => p.branch).filter(Boolean));
+    const attemptedIds = new Set();
+    const openedPrs = [];
+    const failedTasks = [];
+    let backlogChanged = false;
+
+    const gitEnv = {
+      ...process.env,
+      ...(config.author?.name ? { GIT_AUTHOR_NAME: config.author.name, GIT_COMMITTER_NAME: config.author.name } : {}),
+      ...(config.author?.email
+        ? { GIT_AUTHOR_EMAIL: config.author.email, GIT_COMMITTER_EMAIL: config.author.email }
+        : {}),
+    };
+
+    let baseRef = defaultBranch;
+    if (!dryRun) {
+      try {
+        await execFileImpl('git', ['fetch', 'origin', defaultBranch], { cwd: workspaceDir, env: gitEnv });
+        baseRef = `origin/${defaultBranch}`;
+      } catch {
+        baseRef = defaultBranch;
+      }
+    }
+
+    const pickNextCandidate = () =>
+      (backlog.tasks || [])
+        .filter((t) => t.status === 'pending' && !attemptedIds.has(t.id))
+        .sort((a, b) => Number(a.day || 9999) - Number(b.day || 9999))[0] || null;
+
+    for (let slot = 0; slot < targetCount; slot += 1) {
+      let task = pickNextCandidate();
+      if (!task && config.aiRunner.autoRefill !== false) {
+        const refilled = await refillBacklogIfPossible({
+          config: prConfig,
+          workspaceDir,
+          backlogPath,
+          backlog,
+          dryRun,
+        });
+        if (refilled) {
+          backlog = refilled.backlog;
+          backlogChanged = true;
+          task = pickNextCandidate();
+        }
+      }
+
+      if (!task) break;
+      attemptedIds.add(task.id);
+
+      const branch = buildMilestoneBranchName(task);
+      if (existingBranches.has(branch)) {
+        continue;
+      }
+
+      const paddedDay = String(Number(task.day || 0)).padStart(3, '0');
+      const prTitle = `[Day ${paddedDay}] ${task.title}`;
+
+      if (!dryRun) {
+        await execFileImpl('git', ['checkout', '-B', branch, baseRef], { cwd: workspaceDir, env: gitEnv });
+      }
+
+      // Generate & verify patch strictly against task (without touching main or backlog.json)
+      const referenceExamples = ['src/tools/chmod.mjs', 'test/chmod.test.mjs'];
+      const contextPaths = [...new Set([...(task.files || []), 'src/registry.mjs', ...referenceExamples])];
+      const fileContexts = [];
+      for (const rel of contextPaths) {
+        const { normalized, resolvedTarget } = validateSafeEditPath(workspaceDir, rel);
+        try {
+          const content = await readFile(resolvedTarget, 'utf8');
+          fileContexts.push({ path: normalized, content: content.slice(0, 12000) });
+        } catch (err) {
+          if (err.code !== 'ENOENT') throw err;
+        }
+      }
+
+      const basePrompt = [
+        'Complete the following scoped software engineering task cleanly with zero external runtime dependencies.',
+        'Create ONLY dedicated new module + test files (e.g. src/tools/<id>.mjs exporting `export const tool = defineTool(...)` and test/<id>.test.mjs). Do NOT modify src/index.mjs, package.json, or roadmap/backlog.json.',
+        'Follow the exact `defineTool(...)` and `{ ok: true, output, meta }` / `{ ok: false, error }` pattern shown in the reference files, and ensure `sampleInput` works cleanly when executed.',
+        `Allowed directories for edits (strictly enforced): ${JSON.stringify(prConfig.aiRunner.allowedPathPrefixes)}`,
+        `Task ID: ${task.id} (Day ${task.day})`,
+        `Title: ${task.title}`,
+        `Description: ${task.description}`,
+        `Acceptance Criteria: ${JSON.stringify(task.acceptanceCriteria || [])}`,
+        `Test Command That Must Pass: ${prConfig.aiRunner.testCommand}`,
+        `Maximum files allowed to edit: ${prConfig.aiRunner.maxFilesPerTask}`,
+        'Existing Referenced Files (read-only context & style examples):',
+        JSON.stringify(fileContexts, null, 2),
+        'Respond ONLY with JSON matching:',
+        '{ "commitMessage": "feat(...): ...", "summary": "short explanation", "edits": [{ "path": "relative/path", "action": "write", "content": "full file content" }] }',
+      ].join('\n\n');
+
+      const maxRetries = Math.max(0, Number(prConfig.aiRunner.maxRepairRetries ?? 2));
+      let lastErrorOutput = '';
+      let lastFailureReason = 'ci_failed';
+      let lastPatch = null;
+      let taskSucceeded = false;
+
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        const prompt =
+          attempt === 0
+            ? basePrompt
+            : [
+                basePrompt,
+                `Your previous attempt failed (${lastFailureReason}). Fix the issue cleanly and return the complete corrected JSON edits.`,
+                `Previous proposed edits:\n${JSON.stringify(lastPatch?.edits?.map((e) => e.path) || [])}`,
+                `Failure details:\n${lastErrorOutput}`,
+              ].join('\n\n');
+
+        let patch;
+        try {
+          patch = await patchGenerator({
+            provider: prConfig.aiRunner.provider,
+            model: prConfig.aiRunner.model,
+            apiKey: prConfig.aiRunner.apiKey,
+            baseUrl: prConfig.aiRunner.baseUrl,
+            prompt,
+            fetchImpl,
+          });
+        } catch (genErr) {
+          lastFailureReason = genErr instanceof SyntaxError || /AI response/i.test(genErr.message) ? 'invalid_ai_json' : 'ai_api_error';
+          lastErrorOutput = genErr.message;
+          if (lastFailureReason === 'invalid_ai_json' && attempt < maxRetries) {
+            continue;
+          }
+          break;
+        }
+        lastPatch = patch;
+
+        if (patch.edits.length > prConfig.aiRunner.maxFilesPerTask) {
+          lastFailureReason = 'too_many_files';
+          lastErrorOutput = `Proposed ${patch.edits.length} file edits, exceeding limit ${prConfig.aiRunner.maxFilesPerTask}.`;
+          if (attempt < maxRetries) continue;
+          break;
+        }
+
+        const snapshots = [];
+        try {
+          for (const edit of patch.edits) {
+            const { normalized, resolvedTarget } = validateSafeEditPath(
+              workspaceDir,
+              edit.path,
+              prConfig.aiRunner.allowedPathPrefixes,
+            );
+            let existed = true;
+            let previousContent = null;
+            try {
+              previousContent = await readFile(resolvedTarget, 'utf8');
+            } catch (err) {
+              if (err.code === 'ENOENT') existed = false;
+              else throw err;
+            }
+            snapshots.push({ normalized, resolvedTarget, existed, previousContent });
+          }
+        } catch (pathErr) {
+          lastFailureReason = 'disallowed_path';
+          lastErrorOutput = pathErr.message;
+          if (attempt < maxRetries) continue;
+          break;
+        }
+
+        const rollback = async () => {
+          for (const snap of snapshots) {
+            if (snap.existed) await writeFile(snap.resolvedTarget, snap.previousContent, 'utf8');
+            else await rm(snap.resolvedTarget, { force: true });
+          }
+        };
+
+        try {
+          for (let i = 0; i < patch.edits.length; i += 1) {
+            const edit = patch.edits[i];
+            const { resolvedTarget } = snapshots[i];
+            if (edit.action === 'delete') {
+              await rm(resolvedTarget, { force: true });
+            } else {
+              await mkdir(path.dirname(resolvedTarget), { recursive: true });
+              await writeFile(resolvedTarget, String(edit.content ?? ''), 'utf8');
+            }
+          }
+
+          if (prConfig.aiRunner.testCommand) {
+            const safeTestEnv = {
+              PATH: process.env.PATH || '',
+              HOME: process.env.HOME || '',
+              TMPDIR: process.env.TMPDIR || '/tmp',
+              USER: process.env.USER || '',
+              LANG: process.env.LANG || 'C.UTF-8',
+              NODE_ENV: 'test',
+            };
+            try {
+              await execImpl(prConfig.aiRunner.testCommand, { cwd: workspaceDir, env: safeTestEnv, timeout: 180000 });
+            } catch (testErr) {
+              lastFailureReason = 'ci_failed';
+              lastErrorOutput = `${testErr.stdout || ''}\n${testErr.stderr || ''}`.trim().slice(0, 1500);
+              await rollback();
+              if (attempt < maxRetries) continue;
+              break;
+            }
+          }
+
+          if (dryRun) {
+            await rollback();
+            openedPrs.push({
+              dryRun: true,
+              day: task.day,
+              taskId: task.id,
+              branch,
+              title: prTitle,
+              commitMessage: patch.commitMessage,
+              editedFiles: snapshots.map((s) => s.normalized),
+              attempts: attempt + 1,
+            });
+            taskSucceeded = true;
+            break;
+          }
+
+          const pathsToStage = snapshots.map((s) => s.normalized);
+          await execFileImpl('git', ['add', '--', ...pathsToStage], { cwd: workspaceDir, env: gitEnv });
+          await execFileImpl('git', ['commit', '-m', patch.commitMessage], { cwd: workspaceDir, env: gitEnv });
+          await execFileImpl('git', ['push', '-f', '-u', 'origin', branch], { cwd: workspaceDir, env: gitEnv });
+
+          const prBody = [
+            `Auto-generated zero-conflict milestone PR for **Day ${task.day}/${config.targetDays}** (\`${task.id}\`).`,
+            '',
+            `Summary: ${patch.summary || task.title}`,
+            `Files: ${pathsToStage.map((f) => `\`${f}\``).join(', ')}`,
+            '',
+            `Verified locally via \`${prConfig.aiRunner.testCommand}\` and labeled \`${label}\` for Git100 auto-merge once GitHub Actions CI passes.`,
+          ].join('\n');
+
+          const created = await github.createPullRequest({
+            owner,
+            repo,
+            title: prTitle,
+            head: branch,
+            base: defaultBranch,
+            body: prBody,
+            labels: [label],
+          });
+
+          backlog = {
+            ...backlog,
+            tasks: backlog.tasks.map((t) =>
+              t.id === task.id
+                ? { ...t, status: 'queued_pr', prNumber: created.number, branch, queuedAt: todayKey }
+                : t,
+            ),
+          };
+          backlogChanged = true;
+          existingBranches.add(branch);
+
+          openedPrs.push({
+            dryRun: false,
+            number: created.number,
+            htmlUrl: created.htmlUrl,
+            day: task.day,
+            taskId: task.id,
+            branch,
+            title: prTitle,
+            commitMessage: patch.commitMessage,
+            editedFiles: pathsToStage,
+            attempts: attempt + 1,
+          });
+          taskSucceeded = true;
+          break;
+        } catch (err) {
+          await rollback();
+          lastFailureReason = 'git_or_pr_error';
+          lastErrorOutput = err.message;
+          break;
+        }
+      }
+
+      if (!dryRun) {
+        await execFileImpl('git', ['checkout', defaultBranch], { cwd: workspaceDir, env: gitEnv }).catch(() => {});
+      }
+
+      if (!taskSucceeded) {
+        failedTasks.push({
+          day: task.day,
+          taskId: task.id,
+          title: task.title,
+          reason: lastFailureReason,
+          message: lastErrorOutput,
+        });
+      }
+    }
+
+    // Persist updated roadmap/backlog.json on defaultBranch as github-actions[bot] (never inflates personal commits)
+    if (!dryRun && backlogChanged) {
+      const botGitEnv = {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'github-actions[bot]',
+        GIT_AUTHOR_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com',
+        GIT_COMMITTER_NAME: 'github-actions[bot]',
+        GIT_COMMITTER_EMAIL: '41898282+github-actions[bot]@users.noreply.github.com',
+      };
+      await execFileImpl('git', ['checkout', defaultBranch], { cwd: workspaceDir, env: botGitEnv });
+      await writeFile(backlogPath, `${JSON.stringify(backlog, null, 2)}\n`, 'utf8');
+      await execFileImpl('git', ['add', '--', path.relative(workspaceDir, backlogPath)], {
+        cwd: workspaceDir,
+        env: botGitEnv,
+      });
+      await execFileImpl('git', ['commit', '-m', `chore(roadmap): queue ${openedPrs.length} AI-generated milestone PR(s)`], {
+        cwd: workspaceDir,
+        env: botGitEnv,
+      });
+      try {
+        await execFileImpl('git', ['push', 'origin', defaultBranch], { cwd: workspaceDir, env: botGitEnv });
+      } catch {
+        await execFileImpl('git', ['pull', '--rebase', 'origin', defaultBranch], { cwd: workspaceDir, env: botGitEnv });
+        await execFileImpl('git', ['push', 'origin', defaultBranch], { cwd: workspaceDir, env: botGitEnv });
+      }
+    }
+
+    const repoUrl = `https://github.com/${owner}/${repo}`;
+    if (notifier) {
+      if (openedPrs.length > 0) {
+        const prSummary = openedPrs
+          .map((p) => (p.dryRun ? `Day ${p.day} (${p.branch})` : `#${p.number} Day ${p.day}`))
+          .join(', ');
+        const failNote = failedTasks.length
+          ? ` (${failedTasks.length} task(s) failed and were skipped: ${failedTasks.map((f) => `${f.taskId}:${f.reason}`).join(', ')}.)`
+          : '';
+        await notifier.send({
+          title: `${dryRun ? '[DRY RUN] ' : ''}Git100 AI Reloaded PR Queue (${openedPrs.length} PRs)`,
+          message: `${dryRun ? 'Verified' : 'Opened'} ${openedPrs.length} zero-conflict PR(s) labeled "${label}" in ${owner}/${repo}: ${prSummary}.${failNote}`,
+          priority: failedTasks.length ? 'high' : 'default',
+          tags: ['robot'],
+          clickUrl: `${repoUrl}/pulls`,
+        });
+      } else if (failedTasks.length > 0) {
+        await notifier.send({
+          title: 'Git100 PR Queue Refill Failed — Manual Check Needed',
+          message: `AI PR queue auto-refill could not open any PRs (${failedTasks.map((f) => `${f.taskId}:${f.reason}`).join('; ')}). Tier-2 direct fallback remains active as backup.`,
+          priority: 'urgent',
+          tags: ['rotating_light'],
+          clickUrl: `${repoUrl}/pulls`,
+        });
+      }
+    }
+
+    return {
+      ok: openedPrs.length > 0 || failedTasks.length === 0,
+      action: openedPrs.length > 0 ? 'refilled_pr_queue' : failedTasks.length > 0 ? 'refill_failed' : 'backlog_empty',
+      dryRun,
+      openedPrs,
+      failedTasks,
+      totalQueuedNow: existingPrs.length + openedPrs.length,
+    };
+  }
+
+  return { runNextTask, refillPrQueue };
 }

@@ -36,3 +36,10 @@ test('daily-fallback.yml includes daytime stale-schedule guard and lockfile-awar
   assert.match(content, /if \[ -f package-lock\.json \]/);
   assert.match(content, /STREAK_AUTHOR_EMAIL:\s*\$\{\{\s*secrets\.STREAK_AUTHOR_EMAIL\s*\|\|\s*vars\.STREAK_AUTHOR_EMAIL\s*\}\}/);
 });
+
+test('refill-pr-queue.yml runs refill-prs with full target checkout and author email fallback', async () => {
+  const content = await readFile(path.resolve(process.cwd(), '.github', 'workflows', 'refill-pr-queue.yml'), 'utf8');
+  assert.match(content, /fetch-depth:\s*0/);
+  assert.match(content, /node \.\/bin\/git100\.mjs refill-prs/);
+  assert.match(content, /STREAK_AUTHOR_EMAIL:\s*\$\{\{\s*secrets\.STREAK_AUTHOR_EMAIL\s*\|\|\s*vars\.STREAK_AUTHOR_EMAIL\s*\}\}/);
+});
