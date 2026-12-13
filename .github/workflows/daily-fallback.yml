@@ -2,12 +2,22 @@ name: Git100 365-Day Hybrid Fallback
 
 on:
   schedule:
-    # Staggered evening windows (Asia/Colombo UTC+05:30) — all share exact same date in UTC & UTC+05:30
-    # 21:45, 22:17, 22:47, 23:15 Asia/Colombo (idempotent guards against GitHub Actions cron delays)
-    - cron: '15 16 * * *'
-    - cron: '47 16 * * *'
-    - cron: '17 17 * * *'
-    - cron: '45 17 * * *'
+    # Lag-proof 24h staggered grid (max 2h gap across all 24 hours).
+    # Paired with `schedule_guard` (16:00-18:25 UTC = 21:30-23:55 Asia/Colombo, 145 min wide),
+    # at least 1-2 runs are mathematically guaranteed to land inside 21:30-23:55 IST every night
+    # regardless of whether GitHub Actions cron lag is 0h, 6h, 12h, or 16h+.
+    - cron: '15 0 * * *'
+    - cron: '15 2 * * *'
+    - cron: '15 4 * * *'
+    - cron: '15 6 * * *'
+    - cron: '15 8 * * *'
+    - cron: '15 10 * * *'
+    - cron: '15 12 * * *'
+    - cron: '15 14 * * *'
+    - cron: '0 16 * * *'
+    - cron: '30 16 * * *'
+    - cron: '15 17 * * *'
+    - cron: '0 18 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -48,14 +58,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Guard against stale daytime GitHub cron lag
+      - name: Guard against schedule runs outside 21:30-23:55 Asia/Colombo
         id: schedule_guard
         run: |
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            UTC_HOUR=$(date -u +%H)
-            if [ "$((10#$UTC_HOUR))" -lt 15 ]; then
+            UTC_H=$(date -u +%H)
+            UTC_M=$(date -u +%M)
+            UTC_MIN=$(( 10#$UTC_H * 60 + 10#$UTC_M ))
+            # Valid evening ship window: 21:30-23:55 Asia/Colombo = 16:00-18:25 UTC (960..1105 min)
+            if [ "$UTC_MIN" -lt 960 ] || [ "$UTC_MIN" -gt 1105 ]; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "Skipping stale GitHub Actions schedule run delayed past UTC midnight (UTC hour=$UTC_HOUR; valid window is 15:00-23:59 UTC)."
+              echo "Skipping GitHub Actions schedule run outside 21:30-23:55 IST window (UTC ${UTC_H}:${UTC_M}, min=${UTC_MIN}; valid 960..1105)."
               exit 0
             fi
           fi

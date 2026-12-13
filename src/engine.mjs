@@ -23,13 +23,10 @@ export async function runHybridEngine({
   statePath = path.resolve(workspaceDir, 'streak-state.json'),
 }) {
   const utcOverlap = getUtcOverlapInfo(now, config.timezone);
-  // GitHub's GraphQL contributionCalendar buckets commits by UTC calendar date.
-  // During the post-midnight local / pre-midnight UTC split window (e.g. 00:00-05:29 IST = 18:30-23:59 UTC),
-  // any commit pushed right now credits `utcDate`, so evaluate against `utcDate` instead of tomorrow's empty UTC bucket.
-  const todayKey =
-    !utcOverlap.alignedWithUtc && utcOverlap.utcDate < utcOverlap.localDate
-      ? utcOverlap.utcDate
-      : utcOverlap.localDate;
+  // GitHub's authenticated contributionCalendar buckets commits in the user's profile timezone (Asia/Colombo),
+  // so always evaluate against `utcOverlap.localDate` (while daily-fallback.yml schedule_guard keeps
+  // scheduled runs inside 21:30-23:55 IST / 16:00-18:25 UTC where localDate === utcDate).
+  const todayKey = utcOverlap.localDate;
 
   // 1. Live GitHub contribution snapshot across all repositories
   const snapshot = await github.getContributionSnapshot({

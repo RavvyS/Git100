@@ -290,13 +290,13 @@ test('Remind mode sends daily secured confirmation when user already committed t
   }
 });
 
-test('UTC/IST split-date guard: late-night run (04:12 IST = 22:42 UTC) checks active UTC date instead of tomorrow', async () => {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-split-date-'));
+test('Post-midnight local run (01:27 IST = 19:57 UTC) evaluates against Asia/Colombo profile date', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'git100-local-date-'));
   try {
     const config = makeConfig();
     let requestedDateKey = null;
     const deps = makeFakeDeps({
-      todayCount: 2,
+      todayCount: 1,
       prs: [{ number: 15, title: '[Day 011] Guarded PR', sha: 'sha-15', htmlUrl: 'https://github.com/RavvyS/demo-app/pull/15' }],
     });
     const origSnap = deps.github.getContributionSnapshot;
@@ -305,20 +305,20 @@ test('UTC/IST split-date guard: late-night run (04:12 IST = 22:42 UTC) checks ac
       return origSnap(args);
     };
 
-    // 2026-12-05T22:42Z is 2026-12-06 04:12 Asia/Colombo (local=Dec 6, UTC=Dec 5)
+    // 2026-12-13T19:57Z is 2026-12-14 01:27 Asia/Colombo — GitHub credits commits to 2026-12-14
     const result = await runHybridEngine({
       mode: 'fallback',
       config,
       ...deps,
-      now: new Date('2026-12-05T22:42:00.000Z'),
+      now: new Date('2026-12-13T19:57:00.000Z'),
       workspaceDir: tmp,
       statePath: path.join(tmp, 'streak-state.json'),
     });
 
-    assert.equal(requestedDateKey, '2026-12-05');
-    assert.equal(result.todayKey, '2026-12-05');
-    assert.equal(result.utcOverlap.localDate, '2026-12-06');
-    assert.equal(result.utcOverlap.utcDate, '2026-12-05');
+    assert.equal(requestedDateKey, '2026-12-14');
+    assert.equal(result.todayKey, '2026-12-14');
+    assert.equal(result.utcOverlap.localDate, '2026-12-14');
+    assert.equal(result.utcOverlap.utcDate, '2026-12-13');
     assert.equal(result.action, 'skipped_already_active');
     assert.equal(deps.merged.length, 0);
   } finally {
