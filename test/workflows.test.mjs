@@ -23,17 +23,37 @@ test('GitHub Actions workflows never reference secrets.* directly inside if: exp
   }
 });
 
-test('daily-reminder.yml checks out target-project and forwards GIT100_AI_ENABLED', async () => {
+function extractCronMinutes(yamlContent) {
+  const matches = [...yamlContent.matchAll(/^\s*-\s*cron:\s*'(\d+)\s+(\d+)\s+\*\s+\*\s+\*'/gm)];
+  return matches.map((m) => Number(m[2]) * 60 + Number(m[1])).sort((a, b) => a - b);
+}
+
+function maxWrapAroundGapMinutes(sortedMinutes) {
+  let maxGap = 0;
+  for (let i = 1; i < sortedMinutes.length; i += 1) {
+    maxGap = Math.max(maxGap, sortedMinutes[i] - sortedMinutes[i - 1]);
+  }
+  maxGap = Math.max(maxGap, 1440 - sortedMinutes.at(-1) + sortedMinutes[0]);
+  return maxGap;
+}
+
+test('daily-reminder.yml checks out target-project, forwards GIT100_AI_ENABLED, and has <= 120m lag-proof cron spacing', async () => {
   const content = await readFile(path.resolve(process.cwd(), '.github', 'workflows', 'daily-reminder.yml'), 'utf8');
   assert.match(content, /path:\s*target-project/);
   assert.match(content, /GIT100_AI_ENABLED:\s*\$\{\{\s*vars\.GIT100_AI_ENABLED\s*\}\}/);
   assert.match(content, /--workspace=\.\.\/target-project/);
+  assert.match(content, /id:\s*schedule_guard/);
+  assert.match(content, /-lt 840.*-gt 965/);
+  const mins = extractCronMinutes(content);
+  assert.ok(mins.length >= 12);
+  assert.ok(maxWrapAroundGapMinutes(mins) <= 120, `Reminder wrap-around cron gap must be <= 120m, got ${maxWrapAroundGapMinutes(mins)}m`);
 });
 
-test('daily-fallback.yml includes lag-proof 24h cron grid, 21:30-23:55 IST guard, and lockfile-aware npm install', async () => {
+test('daily-fallback.yml includes lag-proof <= 90m 24h cron grid, 21:30-23:55 IST guard, and lockfile-aware npm install', async () => {
   const content = await readFile(path.resolve(process.cwd(), '.github', 'workflows', 'daily-fallback.yml'), 'utf8');
-  const cronCount = (content.match(/^\s*-\s*cron:/gm) || []).length;
-  assert.ok(cronCount >= 12, `Expected >= 12 staggered crons for 24h lag immunity, got ${cronCount}`);
+  const mins = extractCronMinutes(content);
+  assert.ok(mins.length >= 16, `Expected >= 16 staggered crons for 24h lag immunity, got ${mins.length}`);
+  assert.ok(maxWrapAroundGapMinutes(mins) <= 90, `Fallback wrap-around cron gap must be <= 90m, got ${maxWrapAroundGapMinutes(mins)}m`);
   assert.match(content, /id:\s*schedule_guard/);
   assert.match(content, /-lt 960.*-gt 1105/);
   assert.match(content, /if \[ -f package-lock\.json \]/);

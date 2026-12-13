@@ -2,22 +2,27 @@ name: Git100 365-Day Hybrid Fallback
 
 on:
   schedule:
-    # Lag-proof 24h staggered grid (max 2h gap across all 24 hours).
+    # Lag-proof 24h staggered grid (max 90 min gap across the ENTIRE 24-hour circle, including wrap-around).
     # Paired with `schedule_guard` (16:00-18:25 UTC = 21:30-23:55 Asia/Colombo, 145 min wide),
-    # at least 1-2 runs are mathematically guaranteed to land inside 21:30-23:55 IST every night
-    # regardless of whether GitHub Actions cron lag is 0h, 6h, 12h, or 16h+.
+    # at least 1-2 runs are mathematically guaranteed to land inside 21:30-23:55 IST every single night
+    # for ANY GitHub Actions cron lag from 0h to 24h (even with +/-45 min jitter).
     - cron: '15 0 * * *'
-    - cron: '15 2 * * *'
-    - cron: '15 4 * * *'
+    - cron: '45 1 * * *'
+    - cron: '15 3 * * *'
+    - cron: '45 4 * * *'
     - cron: '15 6 * * *'
-    - cron: '15 8 * * *'
-    - cron: '15 10 * * *'
+    - cron: '45 7 * * *'
+    - cron: '15 9 * * *'
+    - cron: '45 10 * * *'
     - cron: '15 12 * * *'
-    - cron: '15 14 * * *'
-    - cron: '0 16 * * *'
-    - cron: '30 16 * * *'
+    - cron: '45 13 * * *'
+    - cron: '15 15 * * *'
+    - cron: '15 16 * * *'
     - cron: '15 17 * * *'
-    - cron: '0 18 * * *'
+    - cron: '15 18 * * *'
+    - cron: '45 19 * * *'
+    - cron: '15 21 * * *'
+    - cron: '45 22 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -56,7 +61,7 @@ concurrency:
 jobs:
   hybrid-streak:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - name: Guard against schedule runs outside 21:30-23:55 Asia/Colombo
         id: schedule_guard

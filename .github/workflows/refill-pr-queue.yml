@@ -30,7 +30,7 @@ concurrency:
 jobs:
   refill-pr-queue:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout Git100 engine
         uses: actions/checkout@v4

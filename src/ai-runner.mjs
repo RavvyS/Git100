@@ -150,7 +150,7 @@ async function callAiJson({ provider, model, apiKey, baseUrl, prompt, fetchImpl,
           res = await fetchImpl(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            signal: AbortSignal.timeout(90000),
+            signal: AbortSignal.timeout(60000),
             body: JSON.stringify({
               contents: [{ role: 'user', parts: [{ text: prompt }] }],
               generationConfig: {
