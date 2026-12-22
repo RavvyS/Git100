@@ -1,11 +1,20 @@
 {
   "targetDays": 365,
   "startedAt": "2026-11-30",
-  "lastRunAt": "2026-12-21T17:13:44.534Z",
+  "lastRunAt": "2026-12-22T16:43:14.728Z",
   "lastAction": "shipped_milestone_pr",
-  "lastShippedDate": "2026-12-21",
-  "totalAutomatedShips": 13,
+  "lastShippedDate": "2026-12-22",
+  "totalAutomatedShips": 14,
   "history": [
+    {
+      "date": "2026-12-22",
+      "at": "2026-12-22T16:43:14.728Z",
+      "action": "shipped_milestone_pr",
+      "shipped": true,
+      "prNumber": 14,
+      "prTitle": "[Day 019] Add HTTP Status Code & Cache-Control Inspector",
+      "sha": "b1cd99ca452809c83c659dc6ea64059d6d8c7a79"
+    },
     {
       "date": "2026-12-21",
       "at": "2026-12-21T17:13:44.534Z",
@@ -152,5 +161,5 @@
       "shipped": false
     }
   ],
-  "lastRefillDispatchedDate": "2026-12-17"
+  "lastRefillDispatchedDate": "2026-12-22"
 }
