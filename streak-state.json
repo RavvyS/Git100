@@ -1,11 +1,20 @@
 {
   "targetDays": 365,
   "startedAt": "2026-11-30",
-  "lastRunAt": "2026-12-25T16:33:10.845Z",
+  "lastRunAt": "2026-12-28T16:29:09.817Z",
   "lastAction": "shipped_milestone_pr",
-  "lastShippedDate": "2026-12-25",
-  "totalAutomatedShips": 17,
+  "lastShippedDate": "2026-12-28",
+  "totalAutomatedShips": 18,
   "history": [
+    {
+      "date": "2026-12-28",
+      "at": "2026-12-28T16:29:09.817Z",
+      "action": "shipped_milestone_pr",
+      "shipped": true,
+      "prNumber": 18,
+      "prTitle": "[Day 184] Selection Sort Visualizer",
+      "sha": "e43f7fe64694d7eb786d9ecb52f6ee9b5aaded39"
+    },
     {
       "date": "2026-12-25",
       "at": "2026-12-25T16:33:10.845Z",
@@ -188,5 +197,5 @@
       "shipped": false
     }
   ],
-  "lastRefillDispatchedDate": "2026-12-22"
+  "lastRefillDispatchedDate": "2026-12-28"
 }
