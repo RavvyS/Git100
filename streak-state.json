@@ -1,11 +1,20 @@
 {
   "targetDays": 365,
   "startedAt": "2026-11-30",
-  "lastRunAt": "2026-12-29T17:14:06.147Z",
+  "lastRunAt": "2026-12-30T16:58:45.996Z",
   "lastAction": "shipped_milestone_pr",
-  "lastShippedDate": "2026-12-29",
-  "totalAutomatedShips": 19,
+  "lastShippedDate": "2026-12-30",
+  "totalAutomatedShips": 20,
   "history": [
+    {
+      "date": "2026-12-30",
+      "at": "2026-12-30T16:58:45.996Z",
+      "action": "shipped_milestone_pr",
+      "shipped": true,
+      "prNumber": 20,
+      "prTitle": "[Day 186] Quick Sort Visualizer",
+      "sha": "44c9e92bb1db58e94ce2b3682bc3660310391d97"
+    },
     {
       "date": "2026-12-29",
       "at": "2026-12-29T17:14:06.147Z",
