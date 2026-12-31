@@ -1,11 +1,20 @@
 {
   "targetDays": 365,
   "startedAt": "2026-11-30",
-  "lastRunAt": "2026-12-30T16:58:45.996Z",
+  "lastRunAt": "2026-12-31T17:09:48.679Z",
   "lastAction": "shipped_milestone_pr",
-  "lastShippedDate": "2026-12-30",
-  "totalAutomatedShips": 20,
+  "lastShippedDate": "2026-12-31",
+  "totalAutomatedShips": 21,
   "history": [
+    {
+      "date": "2026-12-31",
+      "at": "2026-12-31T17:09:48.679Z",
+      "action": "shipped_milestone_pr",
+      "shipped": true,
+      "prNumber": 21,
+      "prTitle": "[Day 187] Two-Pointers Visualizer",
+      "sha": "3b89f4bffe230e4252cc4fedcbe808909cd283ce"
+    },
     {
       "date": "2026-12-30",
       "at": "2026-12-30T16:58:45.996Z",
